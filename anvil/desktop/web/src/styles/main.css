@@ -115,8 +115,21 @@
     min-height: 0 是必须的。flex 子项的默认 min-height 是 auto, 意味着它
     不会缩到内容高度以下 —— 结果 overflow-y: auto 永远不触发, 长列表直接
     把 #ws-section 顶出侧栏。
+
+    但**滚动由 el-scrollbar 做，不是 #ws-list**。见 WorkspaceList.vue
+    里的注释：id 曾经直接挂在 <el-scrollbar> 上，被穿透到 `.el-scrollbar__view`
+    (内容是它的子节点，高度是自然高度)，于是 view 自己滚一遍、wrap 再滚
+    一遍。这里只负责让滚动容器占满剩余高度。
   */
-  #ws-list { overflow-y: auto; flex: 1; min-height: 0; }
+  .ws-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  /* 纯内容容器：不滚、不撑高，宽度交给父级 */
+  #ws-list { min-width: 0; }
+  /* el-scrollbar 的 view 默认 inline-block 语义会造成多出几像素的横向溢出 */
+  .ws-scroll .el-scrollbar__view { min-width: 0; }
   .ws {
     display: flex;
     align-items: center;

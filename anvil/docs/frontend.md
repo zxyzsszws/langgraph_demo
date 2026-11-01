@@ -51,7 +51,7 @@ html.dark {
 
 `AutoImport` 是必需的：`ElMessageBox` 这类函数式 API 不是组件，模板自动引入管不到。
 
-## 三个踩过的坑
+## 五个踩过的坑
 
 ### 1. vitest 要单独配一遍插件
 
@@ -79,7 +79,51 @@ function onDrawerToggle(v) {
 
 `BtwPanel` / `ContextPanel` / `DirectoryPicker` 三处都有这个问题，测试里有反向守卫（发 `true` 不能触发 close）。
 
-### 3. `opacity: 0` 的按钮仍然可点
+### 3. `id` 挂在 `el-scrollbar` 上会穿透到 `__view`
+
+工作区列表一度出现**两条嵌套滚动条**，展开会话时侧栏还会抖。根因：
+
+```html
+<el-scrollbar id="ws-list">   <!-- id 落到了 .el-scrollbar__view 上 -->
+```
+
+Vue 把没声明的 attr 穿透到组件**根元素**，而 `el-scrollbar` 渲染出的根是
+`.el-scrollbar__view` —— 装的是**内容**，高度等于内容自然高度。于是
+`#ws-list { overflow-y: auto; flex: 1 }` 全部作用在 view 上：view 自己滚
+一遍、wrap 再滚一遍，flex 又把 view 拉成 2278px 撑破侧栏。
+
+```html
+<el-scrollbar class="ws-scroll">
+  <div id="ws-list">   <!-- 内容容器，不滚 -->
+```
+
+```css
+.ws-scroll { flex: 1; min-height: 0; overflow: hidden; }
+#ws-list { min-width: 0; }   /* 纯内容，没有 overflow / flex */
+```
+
+**通用教训**：给 Element 的容器类组件（`el-scrollbar` / `el-table` /
+`el-collapse`）加 id 或 class 前，先确认它穿透到哪个元素。
+
+### 4. 函数式 API 的样式不会被按需引入
+
+确认弹窗曾经"渲染坏了"：能弹出、文字也在，但**没有背景色**（文字直接
+压在遮罩上）、**占满 1400px 整个视口宽**、没有圆角。
+
+按需引入插件只处理**模板里出现的标签**。`ElMessageBox` 是
+`ElMessageBox.confirm(...)` 这样调的，从不出现在模板里 —— 插件把组件 JS
+带进来了，CSS 没有：
+
+```js
+// main.js，必须在 element-theme.css 之前
+import 'element-plus/es/components/message-box/style/css'
+```
+
+验证办法：`grep el-message-box static/css/*.css`。修复前是 **0 条**，修复后 43 条。
+
+同类问题会出现在 `ElMessage` / `ElNotification` / `ElLoading` 上，用到时同样要显式引入。
+
+### 5. `opacity: 0` 的按钮仍然可点
 
 工作区的「+ 新建」和「✕ 删除」平时 `opacity: 0`，hover 才显示。但透明不等于不可点——**在标题栏空白处点一下，以为没反应，实际上删除了工作区**。浏览器实测撞到：想新建会话，弹出的是删除确认框。
 
@@ -102,6 +146,23 @@ function onDrawerToggle(v) {
 | 搜索框有 `.clear` 按钮 | 搜索后 `Esc` 能恢复全部会话 | **更强**（验行为不验图标） |
 
 **退化的两处，都已说明原因**：遮罩点击和 Esc 关闭改成直接驱动 `update:modelValue`。因为 `el-drawer` 的"点遮罩关闭"依赖 `event.target === event.currentTarget`，jsdom 里 overlay 的挂载方式让这个判断不成立——写一个永远绿的假测试不如测我们真正写的那行代码。
+
+### 结构性缺陷怎么守
+
+上面第 3、4、5 个坑有一个共同点：**jsdom 量不出症状**。它没有布局引擎，测不了"滚动条有几条"；也不加载样式表，测不了"弹窗有没有背景色"。
+
+所以 `tests/sidebar-scroll.test.js` 和 `tests/message-box-style.test.js` 守的是**导致问题的不变量**：id 落在哪个元素上、谁拥有 `overflow-y`、`main.js` 有没有显式引入 CSS、构建产物里有多少条 `el-message-box` 规则。这些一旦被改回去，问题必然复发。
+
+四条都做过反向验证（把代码改回错误状态，确认测试会红）：
+
+| 改回去 | 失败用例 |
+|---|---|
+| `id` 挪回 `<el-scrollbar>` | 2 |
+| `#ws-list` 加回 `overflow-y: auto` | 1 |
+| 删掉 message-box 的 css 引入 | 2 |
+| 去掉 `pointer-events: none` | 1 |
+
+总数 224 → 217（换库，删掉测别人库的用例）→ **226**（补 9 条结构守卫）。
 
 ## 命令
 

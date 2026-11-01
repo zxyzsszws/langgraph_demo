@@ -7,7 +7,19 @@
       </el-button>
     </div>
 
-    <el-scrollbar id="ws-list">
+    <!--
+      id 必须放在内层 div 上，不能放在 <el-scrollbar> 上。
+
+      Vue 会把没声明的 attr 穿透到组件的**根元素**；而 el-scrollbar 的
+      根元素渲染出来是 `.el-scrollbar__view` —— 内容是它的子节点。
+      所以 `#ws-list { overflow-y: auto; flex: 1 }` 会全部落在 view 上，
+      于是 view 自己滚一遍、wrap 再滚一遍，出现两条嵌套滚动条，
+      内容也被 flex 拉成自然高度（实测 2278px）撑破侧栏。
+
+      滚动只应该由 el-scrollbar 做。
+    -->
+    <el-scrollbar class="ws-scroll">
+      <div id="ws-list">
       <div v-if="!workspaces.length" class="ws-empty">
         还没有工作区。点 + 选一个目录，之后所有会话都在它下面创建。
       </div>
@@ -105,6 +117,7 @@
           </div>
         </el-collapse-item>
       </el-collapse>
+      </div>
     </el-scrollbar>
   </div>
 </template>
