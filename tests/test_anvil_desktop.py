@@ -517,11 +517,22 @@ def test_workspace_section_is_a_flex_column():
 def test_workspace_list_can_actually_scroll():
     """长列表要内部滚动, 而不是把区块顶出侧栏。
 
-    flex 子项的默认 min-height 是 auto —— 不覆盖成 0 的话, 子项不会缩到
-    内容高度以下, overflow-y: auto 永远不触发。这两个属性必须成对出现。
+    滚动责任在 ``.ws-scroll``（Element 的 el-scrollbar），**不在** ``#ws-list``。
+
+    这里曾经断言的正是后来被修掉的 bug：``id="ws-list"`` 写在
+    ``<el-scrollbar>`` 上，Vue 把它穿透到 ``.el-scrollbar__view``，于是
+    ``overflow-y: auto`` 作用在内容元素上 —— view 自己滚一遍、wrap 再滚
+    一遍（双层滚动），flex 又把 view 拉成内容自然高度撑破容器。
+
+    所以现在断言两件相反的事：滚动容器有全套属性，内容容器一个都没有。
     """
     css = (WEB_DIR / "src" / "styles" / "main.css").read_text(encoding="utf-8")
-    block = _css_rule(css, "#ws-list")
-    assert "overflow-y: auto" in block
-    assert "min-height: 0" in block, "缺 min-height: 0, overflow 不会生效"
-    assert "flex: 1" in block
+
+    scroll = _css_rule(css, ".ws-scroll")
+    assert "flex: 1" in scroll, "滚动容器没吃掉剩余高度, 侧栏底部会留白"
+    assert "min-height: 0" in scroll, "缺 min-height: 0, flex 子项不会缩到内容高度以下"
+    assert "overflow: hidden" in scroll
+
+    content = _css_rule(css, "#ws-list")
+    assert "overflow-y" not in content, "#ws-list 不能再滚, 否则恢复双层滚动条"
+    assert "flex: 1" not in content, "#ws-list 是内容容器, 不能抢高度"

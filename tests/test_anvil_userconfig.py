@@ -256,3 +256,135 @@ class TestReasoningEffort:
 
         cfg = model_config({"model": {"reasoning": "high"}})
         assert "reasoning" not in cfg
+
+
+# ---------------------------------------------------------------- 端到端透传
+class TestReachesTheClient:
+    """值光被 ``Settings`` 读到还不够，必须真的传到 ChatOpenAI 客户端。
+
+    ``Settings`` 是个中间层：``_apply_user_settings`` 把文件里的值 setattr
+    到字段上，然后 ``create_chat_model`` 再把这些字段展开成构造参数。
+    任何一步漏掉，用户改配置文件都不会有效果，而单看 ``Settings`` 又
+    完全正常 —— 所以这里断言的是**客户端对象自己的属性**。
+    """
+
+    def test_values_reach_chat_openai(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANVIL_HOME", str(tmp_path))
+        for key in ("ANVIL_TEMPERATURE", "ANVIL_REQUEST_TIMEOUT", "ANVIL_REASONING_EFFORT"):
+            monkeypatch.delenv(key, raising=False)
+        (tmp_path / "settings.json").write_text(
+            json.dumps(
+                {
+                    "model": {
+                        "temperature": 0.77,
+                        "timeout": 240,
+                        "reasoningEffort": "low",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        from anvil.config import create_chat_model
+
+        llm = create_chat_model(Settings())
+        assert llm.temperature == 0.77
+        assert llm.request_timeout == 240
+        # reasoning_effort 没有一等参数，只能走 extra_body
+        assert llm.extra_body == {"reasoning_effort": "low"}
+
+    def test_empty_effort_means_no_extra_body(self, tmp_path, monkeypatch):
+        """空串是「不要思考」，不是「没设」。
+
+        实现方式是干脆不传 extra_body。如果误把空串当成未设而回退到
+        "medium"，用户明确关掉的思考会被静默重新打开。
+        """
+        monkeypatch.setenv("ANVIL_HOME", str(tmp_path))
+        monkeypatch.setenv("ANVIL_REASONING_EFFORT", "")
+        (tmp_path / "settings.json").write_text(
+            json.dumps({"model": {"reasoningEffort": "medium"}}), encoding="utf-8"
+        )
+        from anvil.config import create_chat_model
+
+        llm = create_chat_model(Settings())
+        assert not getattr(llm, "extra_body", None)
+
+
+class TestContextWindow:
+    """``models[].contextWindow`` 是压缩预算的唯一来源。
+
+    预算各项按窗口百分比算，所以窗口错了，压缩就会整体偏大或偏小 ——
+    8k 的模型溢出，200k 的模型浪费掉 95% 空间。
+    """
+
+    def _settings(self, tmp_path, monkeypatch, data):
+        monkeypatch.setenv("ANVIL_HOME", str(tmp_path))
+        for key in ("ANVIL_CONTEXT_WINDOW",):
+            monkeypatch.delenv(key, raising=False)
+        (tmp_path / "settings.json").write_text(json.dumps(data), encoding="utf-8")
+        return Settings()
+
+    def test_per_model_window_is_used(self, tmp_path, monkeypatch):
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {
+                "model": {"default": "big-model"},
+                "models": [
+                    {"id": "big-model", "contextWindow": 65536},
+                    {"id": "small-model", "contextWindow": 32768},
+                ],
+            },
+        )
+        assert s.window_for("big-model") == 65536
+        assert s.window_for("small-model") == 32768
+
+    def test_undeclared_model_falls_back(self, tmp_path, monkeypatch):
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {"model": {"default": "big-model"}, "models": [{"id": "big-model", "contextWindow": 65536}]},
+        )
+        # 没声明的模型退回全局 context_window（代码默认 128000）
+        assert s.window_for("unknown-model") == s.context_window
+
+    def test_none_means_current_model(self, tmp_path, monkeypatch):
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {"model": {"default": "big-model"}, "models": [{"id": "big-model", "contextWindow": 65536}]},
+        )
+        assert s.window_for() == s.window_for("big-model")
+
+    def test_snake_case_alias_accepted(self, tmp_path, monkeypatch):
+        """手写 JSON 时容易写成 snake_case，两种都认。"""
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {"models": [{"id": "m", "context_window": 8192}]},
+        )
+        assert s.window_for("m") == 8192
+
+    def test_invalid_window_ignored(self, tmp_path, monkeypatch):
+        """0 / 负数 / 字符串都不该被当成有效窗口。"""
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {"models": [{"id": "a", "contextWindow": 0}, {"id": "b", "contextWindow": -5},
+                        {"id": "c", "contextWindow": "65536"}]},
+        )
+        for model in ("a", "b", "c"):
+            assert s.window_for(model) == s.context_window
+
+    def test_window_drives_compaction_budget(self, tmp_path, monkeypatch):
+        """窗口变化必须体现到预算上，否则这个字段等于没读。"""
+        from anvil.compact.budget import Budget
+
+        s = self._settings(
+            tmp_path,
+            monkeypatch,
+            {"models": [{"id": "small", "contextWindow": 32768}]},
+        )
+        small = Budget(s.window_for("small"))
+        big = Budget(s.window_for("unknown"))
+        assert small.keep_tokens < big.keep_tokens
+        assert small.threshold_tokens < big.threshold_tokens

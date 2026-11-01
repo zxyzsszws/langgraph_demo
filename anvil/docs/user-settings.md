@@ -152,6 +152,58 @@ UI 的下拉框不该是空的。
 
 复现脚本见 `anvil/docs/probes/_settings_priority.py`。
 
+### 端到端：值有没有真的传下去
+
+上面的验证只证明 **`Settings` 对象读到了**，但那是个中间层。
+`_apply_user_settings` 把文件值 setattr 到字段上，`create_chat_model` 再把
+字段展开成构造参数 —— 任何一步漏掉，用户改配置都不生效，而单看
+`Settings` 又完全正常。
+
+在真实 `~/.anvil/settings.json` 里写一组可区分的值
+（`temperature: 0.77`、`timeout: 240`、`reasoningEffort: "low"`），
+然后检查**客户端对象自己的属性**：
+
+```text
+Settings.temperature        = 0.77
+Settings.request_timeout    = 240
+Settings.reasoning_effort   = 'low'
+
+ChatOpenAI.temperature      = 0.77
+ChatOpenAI.request_timeout  = 240.0
+ChatOpenAI.extra_body       = {'reasoning_effort': 'low'}
+```
+
+`reasoning_effort` 没有一等参数，只能走 `extra_body` —— 所以断言的是
+`extra_body` 的内容，不是某个属性。
+
+真实调用验证（`reasoningEffort` 是否真的改变了响应）：
+
+```text
+low  -> reasoning_content 56 字符
+''   -> reasoning_content  0 字符     ← 空串确实关闭
+high -> reasoning_content 38 字符
+```
+
+`contextWindow` 的影响（它是压缩预算的唯一来源）：
+
+```text
+workbuddycn-deepseek-v4.1-flash  window= 65536  keep= 9830  threshold=45875
+workbuddycn-glm-5.3-flash        window= 32768  keep= 4915  threshold=22937
+未声明的模型                     window=128000  keep=19200  threshold=89600
+```
+
+如果 `contextWindow` 没被读取，三个模型的数字会完全一样。
+
+### 容错
+
+11 种异常输入全部静默回退，无一抛出：文件不存在、非法 JSON、顶层不是
+dict、`model` 段不是 dict、`temperature` 是字符串或 bool、`timeout` 是
+"5m"、`models` 不是 list、`models` 项缺 id、项是纯字符串、未知键。
+损坏文件下 `Settings()` 仍可构造，字段回退到代码默认值。
+
+这些行为由 `tests/test_anvil_userconfig.py` 的 `TestReachesTheClient` 与
+`TestContextWindow` 两个类守住（8 个用例，4 项做过反向验证）。
+
 ## 后续可加
 
 当前只做了 LLM 连接参数。参照 pi 的 `settings.md`，还有几类适合搬进来：
