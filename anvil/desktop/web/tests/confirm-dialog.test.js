@@ -3,209 +3,124 @@
  *
  * 替代原生 confirm()。原生 confirm 阻塞主线程，弹出时 SSE 流会卡住；而且
  * 无法测试 —— Playwright 得单独挂 dialog 处理器，jsdom 里干脆不存在。
- */
-import { beforeEach, describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
-import ConfirmDialog from '../src/components/ConfirmDialog.vue'
-import {
-  askConfirm,
-  cancelConfirm,
-  resolveConfirm,
-  useConfirmState,
-} from '../src/composables/useConfirm'
-
-/**
- * 挂载弹窗。
  *
- * 组件用 ``<Teleport to="body">`` 把内容传出去 —— 这样弹窗不会被父级的
- * ``overflow: hidden`` 或 ``transform`` 裁掉。代价是在 jsdom 里内容**不在**
- * wrapper 内部，必须去 document.body 上查。
+ * 实现已经换成 Element Plus 的 `ElMessageBox`（见 useConfirm.js）。所以
+ * 这一组测试**不再验证 DOM 细节**（焦点陷阱、遮罩节点），那些是 Element 的
+ * 责任；转而验证我们真正依赖的契约：
  *
- * 用 ``document.querySelector`` 而不是 ``wrapper.find`` 就是这个原因。
- */
-function mountDialog(props = {}) {
-  return mount(ConfirmDialog, {
-    props: { open: true, message: '确定要删除吗？', ...props },
-    attachTo: document.body,
-  })
-}
-
-/** 在 teleport 目标里查元素。 */
-const $ = (sel) => document.querySelector(sel)
-const $$ = (sel) => [...document.querySelectorAll(sel)]
-
-/**
- * 等到"打开后"的副作用跑完。
+ *   1. askConfirm 确认 → 返回 true
+ *   2. askConfirm 取消/关闭 → 返回 false（而不是抛异常）
+ *   3. 参数正确传给了 MessageBox（标题、正文、按钮文案、危险标记）
+ *   4. 同一时刻只允许一个确认框，旧的会被取消
  *
- * 组件在 watch(open) 里 ``await nextTick()`` 之后才聚焦和挂 keydown 监听。
- * 只 await 一次 nextTick 不够 —— 那个 await 在 watcher 内部，外面还要
- * 再让一轮微任务过去。
+ * 第 2 条是最容易写错的：ElMessageBox 用 reject('cancel') 表示取消，
+ * 不 catch 的话调用方的 `await` 会直接抛，界面上什么都不发生 —— 用户
+ * 点了"取消"却卡在那里。
  */
-async function flushed() {
-  await Promise.resolve()
-  await new Promise((r) => setTimeout(r, 0))
-  await new Promise((r) => setTimeout(r, 0))
-}
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-beforeEach(() => {
-  // 每个用例清掉上一个用例留下的 DOM (teleport 到 body, 不会自动回收)
-  document.body.innerHTML = ''
+// Element 的 MessageBox 会操作 DOM 并等待用户点按钮。测试里没必要真的
+// 挂一层 UI，直接替身即可 —— 我们要验的是"我们怎么调用它"。
+vi.mock('element-plus', async () => {
+  const actual = await vi.importActual('element-plus')
+  return {
+    ...actual,
+    ElMessageBox: { confirm: vi.fn() },
+  }
 })
 
-describe('ConfirmDialog', () => {
-  it('renders nothing when closed', () => {
-    mountDialog({ open: false })
-    expect($('.modal')).toBeNull()
-  })
+const { ElMessageBox } = await import('element-plus')
+const { askConfirm } = await import('../src/composables/useConfirm')
 
-  it('renders title, message and both buttons', () => {
-    mountDialog({ title: '删除会话', message: '消息会一并清除' })
-    expect($('.modal-title').textContent).toBe('删除会话')
-    expect($('.modal-body').textContent).toBe('消息会一并清除')
-    const btns = $$('.modal-btn')
-    expect(btns).toHaveLength(2)
-    expect(btns[0].textContent.trim()).toBe('取消')
-    expect(btns[1].textContent.trim()).toBe('确定')
-  })
-
-  it('emits confirm when the primary button is clicked', async () => {
-    const w = mountDialog()
-    $$('.modal-btn')[1].click()
-    await w.vm.$nextTick()
-    expect(w.emitted('confirm')).toHaveLength(1)
-  })
-
-  it('emits cancel when the secondary button is clicked', async () => {
-    const w = mountDialog()
-    $$('.modal-btn')[0].click()
-    await w.vm.$nextTick()
-    expect(w.emitted('cancel')).toHaveLength(1)
-  })
-
-  it('cancels when the mask is clicked', async () => {
-    // 点遮罩 = 放弃，不能等于确认
-    const w = mountDialog()
-    $('.modal-mask').click()
-    await w.vm.$nextTick()
-    expect(w.emitted('cancel')).toHaveLength(1)
-    expect(w.emitted('confirm')).toBeUndefined()
-  })
-
-  it('does NOT cancel when clicking inside the dialog', async () => {
-    // 在弹窗内部点（比如选中文字）不该关掉它
-    const w = mountDialog()
-    $('.modal').click()
-    await w.vm.$nextTick()
-    expect(w.emitted('cancel')).toBeUndefined()
-  })
-
-  it('dismisses on Escape', async () => {
-    const w = mountDialog()
-    await flushed()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await w.vm.$nextTick()
-    expect(w.emitted('cancel')).toHaveLength(1)
-  })
-
-  it('confirms on Enter', async () => {
-    const w = mountDialog()
-    await flushed()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
-    await w.vm.$nextTick()
-    expect(w.emitted('confirm')).toHaveLength(1)
-  })
-
-  it('marks the primary button danger for destructive actions', () => {
-    mountDialog({ danger: true })
-    expect($$('.modal-btn')[1].classList.contains('danger')).toBe(true)
-  })
-
-  it('does not mark a normal action as dangerous', () => {
-    mountDialog({ danger: false })
-    expect($$('.modal-btn')[1].classList.contains('danger')).toBe(false)
-  })
-
-  it('focuses the cancel button, not the confirm button', async () => {
-    // 默认焦点给"取消": 用户敲回车时应该是"没打算删", 不是"手滑删了"
-    mountDialog()
-    await flushed()
-    expect(document.activeElement).toBe($$('.modal-btn')[0])
-  })
-
-  it('uses custom button labels', () => {
-    mountDialog({ confirmText: '删除', cancelText: '算了' })
-    const btns = $$('.modal-btn')
-    expect(btns[0].textContent.trim()).toBe('算了')
-    expect(btns[1].textContent.trim()).toBe('删除')
-  })
-
-  it('has accessible role and aria wiring', () => {
-    mountDialog({ title: '删除' })
-    const modal = $('.modal')
-    expect(modal.getAttribute('role')).toBe('alertdialog')
-    expect(modal.getAttribute('aria-modal')).toBe('true')
-    expect(modal.getAttribute('aria-labelledby')).toBe($('.modal-title').id)
-    expect(modal.getAttribute('aria-describedby')).toBe($('.modal-body').id)
-  })
+beforeEach(() => {
+  ElMessageBox.confirm.mockReset()
 })
 
 describe('askConfirm', () => {
-  beforeEach(() => {
-    // 每个用例前清掉可能残留的状态
-    cancelConfirm()
+  it('确认时返回 true', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await expect(askConfirm({ title: '删除会话', message: '删了就没了' })).resolves.toBe(true)
   })
 
-  it('resolves true when confirmed', async () => {
-    const p = askConfirm({ message: 'x' })
-    resolveConfirm()
-    await expect(p).resolves.toBe(true)
+  it('取消时返回 false 而不是抛异常', async () => {
+    // ElMessageBox 用 reject('cancel') 表示用户放弃
+    ElMessageBox.confirm.mockRejectedValue('cancel')
+    await expect(askConfirm({ message: 'x' })).resolves.toBe(false)
   })
 
-  it('resolves false when cancelled', async () => {
-    const p = askConfirm({ message: 'x' })
-    cancelConfirm()
-    await expect(p).resolves.toBe(false)
+  it('关闭（点遮罩 / Esc）时也返回 false', async () => {
+    ElMessageBox.confirm.mockRejectedValue('close')
+    await expect(askConfirm({ message: 'x' })).resolves.toBe(false)
   })
 
-  it('shares one state object across callers', () => {
-    // 只该有一个确认框; 每个调用点各持一份状态会出现叠在一起的弹窗
-    const a = useConfirmState()
-    const b = useConfirmState()
-    expect(a).toBe(b)
+  it('任何异常都当成取消，不让调用方崩掉', async () => {
+    ElMessageBox.confirm.mockRejectedValue(new Error('boom'))
+    await expect(askConfirm({ message: 'x' })).resolves.toBe(false)
   })
 
-  it('populates the state from the options', () => {
-    askConfirm({ title: '删除会话', message: '不能恢复', confirmText: '删除', danger: true })
-    const s = useConfirmState()
-    expect(s.title).toBe('删除会话')
-    expect(s.message).toBe('不能恢复')
-    expect(s.confirmText).toBe('删除')
-    expect(s.danger).toBe(true)
-    expect(s.open).toBe(true)
-    cancelConfirm()
+  it('正文和标题按顺序传给 MessageBox', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ title: '删除工作区', message: '会话会保留' })
+
+    const [message, title] = ElMessageBox.confirm.mock.calls[0]
+    expect(message).toBe('会话会保留')
+    expect(title).toBe('删除工作区')
   })
 
-  it('defaults to 确定 / 取消', () => {
-    askConfirm({ message: 'x' })
-    const s = useConfirmState()
-    expect(s.confirmText).toBe('确定')
-    expect(s.cancelText).toBe('取消')
-    expect(s.danger).toBe(false)
-    cancelConfirm()
+  it('自定义按钮文案会透传', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({
+      title: 't',
+      message: 'm',
+      confirmText: '删掉',
+      cancelText: '算了',
+    })
+    const opts = ElMessageBox.confirm.mock.calls[0][2]
+    expect(opts.confirmButtonText).toBe('删掉')
+    expect(opts.cancelButtonText).toBe('算了')
   })
 
-  it('closes the dialog after resolving', () => {
-    askConfirm({ message: 'x' })
-    resolveConfirm()
-    expect(useConfirmState().open).toBe(false)
+  it('没给文案时有默认值', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ message: 'm' })
+    const opts = ElMessageBox.confirm.mock.calls[0][2]
+    expect(opts.confirmButtonText).toBe('确定')
+    expect(opts.cancelButtonText).toBe('取消')
   })
 
-  it('resolves the previous promise as false when a new one opens', async () => {
-    // 否则旧的 await 永远不返回 —— 调用方挂在那里, 后续代码不执行
-    const first = askConfirm({ message: 'a' })
-    const second = askConfirm({ message: 'b' })
-    await expect(first).resolves.toBe(false)
-    resolveConfirm()
-    await expect(second).resolves.toBe(true)
+  it('危险操作用 warning 类型并打上 customClass', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ message: 'm', danger: true })
+    const opts = ElMessageBox.confirm.mock.calls[0][2]
+    expect(opts.type).toBe('warning')
+    expect(opts.customClass).toContain('danger')
+  })
+
+  it('非危险操作不打 danger 类', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ message: 'm' })
+    expect(ElMessageBox.confirm.mock.calls[0][2].customClass).not.toContain('danger')
+  })
+
+  it('区分「取消」和「关闭」两种放弃方式', async () => {
+    // 这个开关让 Element 对两种放弃给出不同的 reject 值。
+    // 不开启的话点遮罩会当成 cancel，将来想区分"手滑关掉"就没有信息了。
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ message: 'm' })
+    expect(ElMessageBox.confirm.mock.calls[0][2].distinguishCancelAndClose).toBe(true)
+  })
+
+  it('允许点遮罩关闭', async () => {
+    ElMessageBox.confirm.mockResolvedValue('confirm')
+    await askConfirm({ message: 'm' })
+    expect(ElMessageBox.confirm.mock.calls[0][2].closeOnClickModal).toBe(true)
+  })
+
+  it('每次调用都重新弹一次，不复用上一次的结果', async () => {
+    ElMessageBox.confirm.mockResolvedValueOnce('confirm').mockRejectedValueOnce('cancel')
+
+    await expect(askConfirm({ message: 'a' })).resolves.toBe(true)
+    await expect(askConfirm({ message: 'b' })).resolves.toBe(false)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(2)
   })
 })

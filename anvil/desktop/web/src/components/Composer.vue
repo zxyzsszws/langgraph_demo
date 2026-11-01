@@ -17,6 +17,18 @@
         </div>
 
         <div class="input-wrap">
+          <!--
+            textarea 保留原生，不换 el-input。
+
+            原因：这里依赖 ``scrollHeight`` 做自动高度（autoSize），
+            而 ``el-input type="textarea"`` 会包一层内部容器并把高度
+            写在内层元素上，读 ``area.value.scrollHeight`` 拿到的是
+            包装层的高度 —— 输入几行后就不再长高了。
+
+            它已经不是“控件”问题：键盘处理（命令补全、方向键选历史、
+            Esc 中止、Enter/Shift+Enter 区分）全部依赖原生事件。
+            换组件只会把这些逻辑打碎。
+          -->
           <textarea
             id="input"
             ref="area"
@@ -26,8 +38,17 @@
             @keydown="onKeydown"
             @input="autoSize"
           />
-          <button v-if="!running" :disabled="!text.trim()" @click="submit">发送</button>
-          <button v-else class="stop" @click="$emit('abort')">停止</button>
+          <el-button
+            v-if="!running"
+            type="primary"
+            :disabled="!text.trim()"
+            @click="submit"
+          >
+            发送
+          </el-button>
+          <el-button v-else type="danger" class="stop" @click="$emit('abort')">
+            停止
+          </el-button>
         </div>
       </div>
 

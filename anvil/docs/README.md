@@ -30,6 +30,7 @@ anvil/docs/
 ├── btw.md                    旁路问答 /btw：无工具、独立线程、不进主历史
 ├── thinking.md               思考过程：前后端可见、绝不进 context
 ├── compact.md                会话压缩 /compact：预算、模板、注入、撤销
+├── frontend.md               前端：Vue 3 + Element Plus，壳换库内容不换
 ├── pi-context-research.md    调研 pi 的 context 注入与斜杠命令
 └── probes/                   实测脚本（产出上述数据）
 ```
@@ -111,6 +112,13 @@ anvil/docs/
 - 校验只要求命中**一个**模板标题（模板允许省略不适用小节），失败重试一次
 - 手动触发不自动：自动压缩在用户不知情时改写历史，事后无法归因
 - 实测 96,390 → 14,035 token
+
+### [frontend.md](frontend.md) — 前端
+
+界面用 Vue 3 + vue-cli，交互控件用 Element Plus，内容渲染（消息/Markdown/
+工具结果/思考块）保持自定义。文档记录了这条分界线的理由、主题映射方式、
+按需引入的体积账，以及三个具体的坑：vitest 要单独配插件、`@update:model-value`
+写成 `visible && ...` 会把面板凭空关掉、`opacity: 0` 的按钮仍然可点。
 
 ### [pi-context-research.md](pi-context-research.md) — pi 机制调研
 

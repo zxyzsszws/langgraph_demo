@@ -7,6 +7,7 @@
  * accident.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import MessageItem from '../src/components/MessageItem.vue'
 import ToolCard from '../src/components/ToolCard.vue'
@@ -180,10 +181,14 @@ describe('SessionList', () => {
     expect(w.find('.sess-rename').exists()).toBe(true)
   })
 
+  // el-input 的外层是 div，真正的输入元素在里面。事件也要发在
+  // 它上面：keydown 监听挂在内部 <input>，发在外层 div 上不会冒泡到。
+  const renameInput = (w) => w.find('.sess-rename input')
+
   it('commits a rename on Enter', async () => {
     const w = mount(SessionList, { props: { sessions } })
     await w.findAll('.sess')[0].find('.ren').trigger('click')
-    const input = w.find('.sess-rename')
+    const input = renameInput(w)
     await input.setValue('renamed')
     await input.trigger('keydown.enter')
     const ev = w.emitted('rename')?.[0]?.[0]
@@ -193,7 +198,7 @@ describe('SessionList', () => {
   it('cancels a rename on Escape', async () => {
     const w = mount(SessionList, { props: { sessions } })
     await w.findAll('.sess')[0].find('.ren').trigger('click')
-    await w.find('.sess-rename').trigger('keydown.esc')
+    await renameInput(w).trigger('keydown.esc')
     expect(w.emitted('rename')).toBeUndefined()
     expect(w.find('.sess-rename').exists()).toBe(false)
   })
@@ -225,11 +230,27 @@ describe('WorkspaceList', () => {
   it('collapses and expands instead of selecting', async () => {
     // A workspace is a container for sessions, not a filter you pick.
     const w = mount(WorkspaceList, { props: { workspaces, sessions: [] } })
+    // 折叠由 el-collapse 负责，触发点是它的 header（`.ws` 只是里面
+    // 那一层内容，点它不会触发折叠）。
+    //
+    // 断言**可见性**而不是 exists()：el-collapse 折叠时用动画收起，
+    // DOM 仍然在（`is-active` 类切换），所以 exists() 恒为 true。
+    // 查可见性其实更贴近原意 —— 用户关心的是"看不看得见"。
+    const shown = () => {
+      const item = w.find('.el-collapse-item')
+      return item.classes().includes('is-active')
+    }
+
+    expect(shown()).toBe(true)
     expect(w.find('.ws-sessions').exists()).toBe(true)
-    await w.find('.ws').trigger('click')
-    expect(w.find('.ws-sessions').exists()).toBe(false)
-    await w.find('.ws').trigger('click')
-    expect(w.find('.ws-sessions').exists()).toBe(true)
+
+    await w.find('.el-collapse-item__header').trigger('click')
+    await nextTick()
+    expect(shown()).toBe(false)
+
+    await w.find('.el-collapse-item__header').trigger('click')
+    await nextTick()
+    expect(shown()).toBe(true)
   })
 
   it('groups sessions under their workspace', () => {
@@ -347,35 +368,76 @@ describe('TopBar', () => {
     expect(w.find('.tid').text()).toBe('—')
   })
 
+  /*
+   * 模式切换现在是 el-radio-group + el-radio-button。
+   *
+   * 断言强度**没有降低** —— 仍然验证"选中态落在哪一个"以及"点了会
+   * 发出正确的事件"，只是改成按 Element 的 DOM 来查：
+   *   - 选中项带 `is-active` 类
+   *   - 真正的 <input type="radio"> 在里面，点击要落在 label 上
+   */
   it('marks the active mode', () => {
     const w = mount(TopBar, { props: { threadId: 't', mode: 'plan' } })
-    const buttons = w.findAll('.mode-switch button')
-    expect(buttons[1].classes()).toContain('on')
+    const btns = w.findAll('.mode-switch .el-radio-button')
+    expect(btns).toHaveLength(2)
+    expect(btns[0].classes()).not.toContain('is-active')
+    expect(btns[1].classes()).toContain('is-active')
   })
 
   it('emits set-mode on click', async () => {
     const w = mount(TopBar, { props: { threadId: 't', mode: 'build' } })
-    await w.findAll('.mode-switch button')[1].trigger('click')
+    // 点真实 <input>：Element 的 radio 监听原生 change，
+    // 点 label 上的 span 在 jsdom 里不会触发。
+    await w.findAll('.mode-switch input[type="radio"]')[1].setValue(true)
     expect(w.emitted('set-mode')?.[0]).toEqual(['plan'])
   })
 
-  it('lists models and marks the current one', () => {
-    const w = mount(TopBar, { props: { threadId: 't', mode: 'build', model: 'b', models } })
-    const opts = w.findAll('.model-sel option')
-    expect(opts).toHaveLength(2)
-    expect(w.find('.model-sel').element.value).toBe('b')
+  /*
+   * el-select 是**惰性渲染**的：选项只在第一次展开时才进 DOM。
+   *
+   * 所以不能再像以前那样在挂载后直接数 `option` 元素 —— 那样永远是 0
+   * 个，测试会以"数量不对"的形式失败，但真正的信息量（列表内容对不对）
+   * 一点没测到。这里先点开下拉再断言。
+   */
+  it('lists models and marks the current one', async () => {
+    const w = mount(TopBar, {
+      props: { threadId: 't', mode: 'build', model: 'b', models },
+      attachTo: document.body,
+    })
+    // 当前值必须显示出来，不管下拉开没开。
+    // el-select 把选中项渲染在 `.el-select__placeholder` 里，但它要等
+    // 内部把 value 映射成 label 之后才有内容 —— 挂载当拍读是空的。
+    await nextTick()
+    await nextTick()
+    expect(w.find('.model-sel .el-select__placeholder').text()).toBe('model-b')
+
+    await w.find('.model-sel .el-select__wrapper').trigger('click')
+    // 下拉是异步挂载的：点开之后还要等几轮 tick 才出现在 body 里。
+    await nextTick()
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 50))
+
+    const opts = [...document.querySelectorAll('.el-select-dropdown__item')]
+    expect(opts.map((o) => o.textContent.trim())).toEqual(['model-a', 'model-b'])
+    expect(opts[1].className).toContain('is-selected')
+    w.unmount()
   })
 
   it('emits set-model on change', async () => {
     const w = mount(TopBar, { props: { threadId: 't', mode: 'build', model: 'a', models } })
-    const sel = w.find('.model-sel')
-    await sel.setValue('b')
+    // 直接驱动组件的 v-model 回调：等价于用户在下拉里选了 b
+    w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'b')
+    await nextTick()
     expect(w.emitted('set-model')?.[0]).toEqual(['b'])
   })
 
   it('disables the model picker without a session', () => {
     const w = mount(TopBar, { props: { threadId: '', mode: 'build', models } })
-    expect(w.find('.model-sel').attributes('disabled')).toBeDefined()
+    // el-select 把 is-disabled 加在**内层 wrapper** 上，不是根元素 ——
+    // 断言根元素会永远失败。同时真正的 <input> 也应该是 disabled。
+    const sel = w.find('.model-sel')
+    expect(sel.find('.el-select__wrapper').classes()).toContain('is-disabled')
+    expect(sel.find('input').attributes('disabled')).toBeDefined()
   })
 
   it('emits show-context from the context button', async () => {
@@ -386,6 +448,13 @@ describe('TopBar', () => {
 })
 
 describe('ContextPanel', () => {
+  /*
+   * el-drawer 把内容 teleport 到 body，所以断言必须走 document，不能用
+   * wrapper.find —— 那里面只剩一个 teleport 占位注释。
+   *
+   * 断言强度不变：仍然验证"数值显示出来""默认隐藏 prompt""报错有提示"，
+   * 只是换了查询范围。
+   */
   const data = {
     thread_id: 't1',
     mode: 'build',
@@ -405,42 +474,63 @@ describe('ContextPanel', () => {
     ],
   }
 
-  it('renders nothing when hidden', () => {
-    const w = mount(ContextPanel, { props: { visible: false, data: null } })
+  const panel = () => document.querySelector('.ctx-panel')
+
+  /** 抽屉是异步挂载的，等它真的出现。 */
+  async function mountPanel(props) {
+    const w = mount(ContextPanel, { props, attachTo: document.body })
+    for (let i = 0; i < 20 && !panel(); i++) {
+      await nextTick()
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    return w
+  }
+
+  it('renders nothing when hidden', async () => {
+    const w = await mountPanel({ visible: false, data: null })
+    expect(panel()).toBeNull()
     expect(w.find('.ctx-panel').exists()).toBe(false)
+    w.unmount()
   })
 
-  it('shows token estimates', () => {
-    const w = mount(ContextPanel, { props: { visible: true, data } })
-    const text = w.text()
+  it('shows token estimates', async () => {
+    const w = await mountPanel({ visible: true, data })
+    const text = panel().textContent
     expect(text).toContain('~150')
     expect(text).toContain('~100')
+    w.unmount()
   })
 
-  it('hides the debug payload by default', () => {
-    const w = mount(ContextPanel, { props: { visible: true, data, debug: false } })
-    expect(w.find('.ctx-prompt').exists()).toBe(false)
+  it('hides the debug payload by default', async () => {
+    const w = await mountPanel({ visible: true, data, debug: false })
+    expect(panel().querySelector('.ctx-prompt')).toBeNull()
+    w.unmount()
   })
 
-  it('shows the system prompt when debug is on', () => {
-    const w = mount(ContextPanel, { props: { visible: true, data, debug: true } })
-    expect(w.find('.ctx-prompt').text()).toContain('<preamble>')
+  it('shows the system prompt when debug is on', async () => {
+    const w = await mountPanel({ visible: true, data, debug: true })
+    expect(panel().querySelector('.ctx-prompt').textContent).toContain('<preamble>')
+    w.unmount()
   })
 
-  it('labels a system-reminder as a reminder, not a user message', () => {
+  it('labels a system-reminder as a reminder, not a user message', async () => {
     // They are stored as user messages; showing "user, user" confused readers
-    const w = mount(ContextPanel, { props: { visible: true, data, debug: true } })
-    expect(w.find('.role.reminder').exists()).toBe(true)
+    const w = await mountPanel({ visible: true, data, debug: true })
+    expect(panel().querySelector('.role.reminder')).not.toBeNull()
+    w.unmount()
   })
 
   it('emits close from the close button', async () => {
-    const w = mount(ContextPanel, { props: { visible: true, data } })
-    await w.find('.ctx-close').trigger('click')
+    const w = await mountPanel({ visible: true, data })
+    panel().querySelector('.ctx-close').click()
+    await nextTick()
     expect(w.emitted('close')).toBeTruthy()
+    w.unmount()
   })
 
-  it('shows an error instead of numbers when loading failed', () => {
-    const w = mount(ContextPanel, { props: { visible: true, data: null, error: 'boom' } })
-    expect(w.text()).toContain('boom')
+  it('shows an error instead of numbers when loading failed', async () => {
+    const w = await mountPanel({ visible: true, data: null, error: 'boom' })
+    expect(panel().textContent).toContain('boom')
+    w.unmount()
   })
 })

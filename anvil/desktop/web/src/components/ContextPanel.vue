@@ -1,15 +1,35 @@
 <template>
-  <div v-if="visible">
-    <div class="overlay" @click="$emit('close')" />
+  <!--
+    用 el-drawer 代替自绘遮罩 + 定位面板。
+    它自带遮罩、Esc 关闭、焦点锁定、滚动锁定、层级管理 —— 这些以前
+    都得自己写，而且边界情况（连开两个面板、打开时滚动）容易出错。
+
+    `v-model` 绑 visible：关掉时 Element 会 emit update:modelValue，
+    这里翻译成原有的 close 事件，父组件不用改。
+  -->
+  <el-drawer
+    :model-value="visible"
+    direction="rtl"
+    size="520px"
+    :with-header="false"
+    class="ctx-drawer"
+    @update:model-value="onDrawerToggle"
+  >
     <div class="ctx-panel">
       <div class="ctx-head">
         <span class="title">上下文</span>
-        <label class="toggle" title="拉取 system prompt 全文与最近消息（内容较多）">
-          <input :checked="debug" type="checkbox" @change="toggleDebug($event)" />
+        <el-checkbox
+          :model-value="debug"
+          size="small"
+          title="拉取 system prompt 全文与最近消息（内容较多）"
+          @update:model-value="$emit('update:debug', $event)"
+        >
           debug
-        </label>
+        </el-checkbox>
         <span class="spacer" />
-        <button class="icon-btn ctx-close" title="关闭 (Esc)" @click="$emit('close')">✕</button>
+        <el-button text class="icon-btn ctx-close" title="关闭 (Esc)" @click="$emit('close')">
+          ✕
+        </el-button>
       </div>
 
       <div class="ctx-stats">
@@ -43,7 +63,7 @@
         <div v-else class="ctx-note">{{ error || '读取中…' }}</div>
       </div>
 
-      <div class="ctx-body">
+      <el-scrollbar class="ctx-body">
         <template v-if="data">
           <template v-if="!debug">
             <div class="ctx-note">
@@ -97,9 +117,9 @@
             </section>
           </template>
         </template>
-      </div>
+      </el-scrollbar>
     </div>
-  </div>
+  </el-drawer>
 </template>
 
 <script setup>
@@ -114,13 +134,191 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'update:debug'])
 
+/**
+ * 抽屉自己关了 → 告知父组件。
+ *
+ * 必须判断传进来的值。写成 `visible && $emit('close')` 的话，面板开着时
+ * 对 `true` 也会发 close —— 父组件任何一次重渲染都可能把面板关掉。
+ */
+function onDrawerToggle(v) {
+  if (v === false) emit('close')
+}
+
 const fmt = (n) => (n || 0).toLocaleString()
 
 const sectionRows = computed(() =>
   Object.entries(props.data?.system_sections || {})
 )
-
-function toggleDebug(e) {
-  emit('update:debug', e.target.checked)
-}
 </script>
+
+<style scoped>
+/* 抽屉内部是纵向三段：头 / 统计条 / 可滚动正文 */
+.ctx-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.ctx-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.ctx-head .title {
+  font-weight: 600;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.ctx-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+
+.stat {
+  flex: 1 1 90px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.stat.total {
+  border-color: var(--accent);
+}
+
+.stat .k {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.stat .v {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: var(--mono);
+}
+
+.stat .sub {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+/* 关键：可滚动区域必须有 min-height: 0，否则在 flex 容器里
+   会被内容撑开，滚不动 */
+.ctx-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 16px 24px;
+}
+
+.ctx-note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.ctx-body section {
+  margin-bottom: 18px;
+}
+
+.ctx-body h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ctx-body h4 .cnt {
+  color: var(--dim);
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+.ctx-pre {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.ctx-prompt {
+  max-height: 420px;
+}
+
+.ctx-msg {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.ctx-msg .mh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--panel-2);
+  font-size: 11px;
+}
+
+.ctx-msg .role {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ctx-msg .role.user {
+  color: var(--accent);
+}
+.ctx-msg .role.assistant {
+  color: var(--ok);
+}
+.ctx-msg .role.tool {
+  color: var(--tool);
+}
+
+.ctx-msg .mh .spacer {
+  flex: 1;
+}
+
+.ctx-msg .meta {
+  color: var(--dim);
+}
+
+.ctx-msg .mbody {
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 200px;
+  overflow: auto;
+}
+</style>

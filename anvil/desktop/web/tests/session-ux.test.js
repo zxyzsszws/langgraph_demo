@@ -3,6 +3,7 @@
  * the initial Vue port: search, archive/restore, timestamps, copy.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import SessionList from '../src/components/SessionList.vue'
 import MessageItem from '../src/components/MessageItem.vue'
@@ -71,11 +72,29 @@ describe('SessionList — search', () => {
     expect(w.findAll('.sess')).toHaveLength(3)
   })
 
-  it('shows a clear button only while searching', async () => {
+  it('搜索框可清空，清空后恢复全部会话', async () => {
+    /*
+     * 以前自绘了一个 `.clear` 按钮。现在用 el-input 的 `clearable`。
+     *
+     * 「图标在不在 DOM 里」不再是可靠的断言：Element 的清除图标始终
+     * 渲染，靠 CSS hover/有值时显示 —— jsdom 不跑 CSS，所以查存在性
+     * 只会得到一个恒真的结果。
+     *
+     * 所以改成**验证真实行为**：搜到 1 条 → 清空 → 恢复成全部。
+     * 这比原来那条断言更贴近用户看到的东西。
+     */
     const w = mount(SessionList, { props: { sessions } })
-    expect(w.find('.sess-search .clear').exists()).toBe(false)
-    await w.find('.sess-search input').setValue('a')
-    expect(w.find('.sess-search .clear').exists()).toBe(true)
+    const total = sessions.length
+    expect(w.findAll('.sess')).toHaveLength(total)
+
+    await w.find('.sess-search input').setValue('beta')
+    await nextTick()
+    expect(w.findAll('.sess')).toHaveLength(1)
+
+    // Esc 清空（保留的键盘路径）
+    await w.find('.sess-search input').trigger('keydown.esc')
+    await nextTick()
+    expect(w.findAll('.sess')).toHaveLength(total)
   })
 
   it('distinguishes "no sessions" from "no match"', () => {

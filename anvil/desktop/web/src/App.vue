@@ -59,14 +59,23 @@
             />
           </template>
 
-          <div
+          <!--
+            提示条用 el-alert。
+
+            ``.sysnote`` 类名保留：现有测试靠它定位（未知命令要吭声、
+            命令输出的显示）。换成纯 el-alert 的话要么改一堆测试，
+            要么就丢掉这个稳定的语义标记 —— 保留它代价为零。
+          -->
+          <el-alert
             v-for="n in notes"
             :key="n.id"
             class="sysnote"
             :class="{ error: n.error }"
-          >
-            {{ n.text }}
-          </div>
+            :title="n.text"
+            :type="n.error ? 'error' : 'info'"
+            :closable="false"
+            show-icon
+          />
         </div>
       </div>
 
@@ -108,16 +117,6 @@
       @clear="btwClear"
     />
 
-    <ConfirmDialog
-      :open="confirmState.open"
-      :title="confirmState.title"
-      :message="confirmState.message"
-      :confirm-text="confirmState.confirmText"
-      :cancel-text="confirmState.cancelText"
-      :danger="confirmState.danger"
-      @confirm="resolveConfirm"
-      @cancel="cancelConfirm"
-    />
   </div>
 </template>
 
@@ -125,17 +124,11 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api } from './lib/api'
 import { useChat } from './composables/useChat'
-import {
-  askConfirm,
-  cancelConfirm,
-  resolveConfirm,
-  useConfirmState,
-} from './composables/useConfirm'
+import { askConfirm } from './composables/useConfirm'
 import { shouldStick } from './lib/markdown'
 import AppSidebar from './components/AppSidebar.vue'
 import BtwPanel from './components/BtwPanel.vue'
 import Composer from './components/Composer.vue'
-import ConfirmDialog from './components/ConfirmDialog.vue'
 import ContextPanel from './components/ContextPanel.vue'
 import DirectoryPicker from './components/DirectoryPicker.vue'
 import MessageItem from './components/MessageItem.vue'
@@ -146,7 +139,6 @@ const CTX_MSG_LIMIT = 8
 const STORAGE_KEY = 'anvil.threadId'
 
 // 确认弹窗的状态。全应用共用一份 —— 同一时刻只该有一个确认框。
-const confirmState = useConfirmState()
 
 const sidebarVisible = ref(true)
 const threadId = ref('')
@@ -243,7 +235,9 @@ async function btwClear() {
   if (!threadId.value) return
   const ok = await askConfirm({
     title: '清空旁路问答？',
-    body: '这段问答会从服务端删除，主对话不受影响。',
+    // 键名是 ``message`` 不是 ``body``。写成 body 的话正文是空的，
+    // 弹窗里只剩一行标题，用户不知道清空的到底是什么。
+    message: '这段问答会从服务端删除，主对话不受影响。',
     confirmText: '清空',
     danger: true,
   })

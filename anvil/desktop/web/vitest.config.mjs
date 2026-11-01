@@ -8,12 +8,29 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
+import Components from 'unplugin-vue-components/vite'
+import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
 const publicDir = fileURLToPath(new URL('./public', import.meta.url))
 
 export default defineConfig({
   plugins: [
     vue(),
+    /**
+     * 必须给 vitest 也配上按需引入。
+     *
+     * `vue.config.js` 里的插件只作用于 **webpack 构建**，而测试跑在 Vite
+     * 上，两条链路完全独立。不配的话模板里的 `<el-button>` 不会被注册，
+     * 测试里会疯狂报 `Failed to resolve component`，而且组件不被渲染 ——
+     * 断言自然全部落空。
+     *
+     * 这个坑很隐蔽：构建是通过的，只有测试里坏。
+     */
+    Components({
+      resolvers: [ElementPlusResolver()],
+      // 测试不需要类型声明文件
+      dts: false,
+    }),
     {
       /**
        * Map `/static/...` URLs onto `public/`.
@@ -64,5 +81,17 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['tests/**/*.test.js'],
     globals: true,
+    server: {
+      deps: {
+        /**
+         * 把 Element Plus 交给 Vite 处理，而不是丢给 Node。
+         *
+         * 按需引入插件会在组件旁边注入 `import 'element-plus/theme-chalk/
+         * base.css'`。如果不 inline，Node 会直接去 require 这个 `.css`，
+         * 报 `Unknown file extension ".css"` —— 整个测试文件连收集都过不去。
+         */
+        inline: ['element-plus'],
+      },
+    },
   },
 })

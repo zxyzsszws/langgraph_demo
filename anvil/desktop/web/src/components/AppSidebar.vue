@@ -16,7 +16,9 @@
         />
         <span>web</span>
       </div>
-      <button class="btn-new" @click="$emit('new-session')">+ 新建</button>
+      <el-button type="primary" size="small" class="btn-new" @click="$emit('new-session')">
+        + 新建
+      </el-button>
     </div>
 
     <!--
@@ -24,8 +26,14 @@
       输入框会让侧栏变成一堆重复控件。
     -->
     <div class="sess-search">
-      <input v-model="query" type="search" placeholder="搜索会话…" @keydown.esc="query = ''" />
-      <button v-if="query" class="act clear" title="清空搜索" @click="query = ''">✕</button>
+      <el-input
+        v-model="query"
+        size="small"
+        placeholder="搜索会话…"
+        clearable
+        :prefix-icon="Search"
+        @keydown.esc="query = ''"
+      />
     </div>
 
     <WorkspaceList
@@ -45,6 +53,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { Search } from '@element-plus/icons-vue'
 import WorkspaceList from './WorkspaceList.vue'
 
 const props = defineProps({

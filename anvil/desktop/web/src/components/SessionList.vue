@@ -3,38 +3,37 @@
     <!--
       搜索是刚需而不是锦上添花: 会话按时间排序, 一周后要找"上次那个报错"
       只能靠滚 —— 列表越长越找不到。
+
+      el-input 的 clearable 替掉了自绘的清空按钮；Esc 清空仍保留，
+      因为这是键盘用户的习惯路径（Element 只处理清除图标）。
+      `.sess-search` 类名保留：测试与父级的样式都靠它定位。
     -->
     <div v-if="showSearch" class="sess-search">
-      <input
+      <el-input
         v-model="query"
-        type="search"
+        size="small"
         placeholder="搜索会话…"
+        clearable
+        :prefix-icon="Search"
         @keydown.esc="query = ''"
       />
-      <button
-        v-if="query"
-        class="act clear"
-        title="清空搜索"
-        @click="query = ''"
-      >
-        ✕
-      </button>
     </div>
 
     <!--
       归档是"收起"不是"删除"。没有这个开关的话归档等于删除 —— 数据还在
       但用户找不到入口，下次就只会用删除。
     -->
-    <label v-if="archivedCount" class="sess-show-arch">
-      <input type="checkbox" v-model="showArchived" />
+    <el-checkbox
+      v-if="archivedCount"
+      v-model="showArchived"
+      class="sess-show-arch"
+      size="small"
+    >
       显示归档（{{ archivedCount }}）
-    </label>
+    </el-checkbox>
 
     <div v-if="!visible.length" class="sess-empty">
-      {{ query ? '没有匹配的会话' : '还没有会话' }}
-    </div>
-    <div v-else-if="!filtered.length" class="sess-empty">
-      没有匹配「{{ query }}」的会话
+      {{ query ? `没有匹配「${query}」的会话` : '还没有会话' }}
     </div>
 
     <div
@@ -45,33 +44,46 @@
       @click="scheduleOpen(s.thread_id)"
     >
       <div class="sess-acts">
-        <button class="act ren" title="重命名" @click.stop="startRename(s)">✎</button>
-        <button
+        <el-button text size="small" class="act ren" title="重命名" @click.stop="startRename(s)">
+          ✎
+        </el-button>
+        <el-button
           v-if="!s.archived"
+          text
+          size="small"
           class="act arc"
           title="归档"
           @click.stop="$emit('archive', s.thread_id, true)"
         >
           ▣
-        </button>
-        <button
+        </el-button>
+        <el-button
           v-else
+          text
+          size="small"
           class="act unarc"
           title="取消归档"
           @click.stop="$emit('archive', s.thread_id, false)"
         >
           ▤
-        </button>
-        <button class="act del" title="删除会话" @click.stop="$emit('remove', s.thread_id)">
+        </el-button>
+        <el-button
+          text
+          size="small"
+          class="act del"
+          title="删除会话"
+          @click.stop="$emit('remove', s.thread_id)"
+        >
           ✕
-        </button>
+        </el-button>
       </div>
 
-      <input
+      <el-input
         v-if="editingId === s.thread_id"
         ref="editInput"
         v-model="draft"
         class="sess-rename"
+        size="small"
         placeholder="会话名称…"
         @click.stop
         @keydown.enter.prevent="commit(s)"
@@ -83,7 +95,9 @@
       </div>
 
       <div class="sess-meta">
-        <span class="badge" :class="s.mode">{{ s.agent_profile || 'build' }}</span>
+        <el-tag size="small" :type="s.agent_profile === 'plan' ? 'warning' : 'success'" effect="dark" class="badge">
+          {{ s.agent_profile || 'build' }}
+        </el-tag>
         <span>{{ s.message_count || 0 }} 条</span>
       </div>
     </div>
@@ -92,6 +106,7 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { Search } from '@element-plus/icons-vue'
 
 const props = defineProps({
   sessions: { type: Array, default: () => [] },
@@ -163,8 +178,9 @@ async function startRename(s) {
   draft.value = s.title || ''
   await nextTick()
   const el = Array.isArray(editInput.value) ? editInput.value[0] : editInput.value
-  el?.focus()
-  el?.select()
+  // el-input 的内层才是真正的 <input>，聚焦时要往下取
+  el?.focus?.()
+  el?.select?.()
 }
 
 function cancel() {
@@ -181,3 +197,99 @@ function commit(s) {
   emit('rename', { threadId: s.thread_id, title: next })
 }
 </script>
+
+<style scoped>
+#session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sess-search {
+  padding: 4px 2px 6px;
+}
+
+.sess-show-arch {
+  padding: 2px 4px 6px;
+}
+
+.sess-empty {
+  color: var(--dim);
+  font-size: 12px;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.sess {
+  position: relative;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.sess:hover {
+  background: var(--panel-2);
+}
+
+.sess.active {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--accent);
+}
+
+.sess.archived {
+  opacity: 0.55;
+}
+
+.sess-title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-right: 4px;
+}
+
+.sess-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+/* 操作条在 hover 或选中时出现，避免列表一直挂满图标 */
+.sess-acts {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: none;
+  gap: 0;
+  background: var(--panel-2);
+  border-radius: 4px;
+}
+
+.sess:hover .sess-acts,
+.sess.active .sess-acts {
+  display: flex;
+}
+
+.sess-acts .act {
+  padding: 1px 5px;
+  min-height: 20px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sess-acts .act:hover {
+  color: var(--text);
+}
+
+.sess-acts .del:hover {
+  color: var(--err);
+}
+
+.sess-rename {
+  margin-bottom: 2px;
+}
+</style>
