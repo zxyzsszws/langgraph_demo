@@ -1,0 +1,20 @@
+# anvil 的依赖 —— 与 report_agent 完全独立
+#
+# 安装:
+#   .venv/Scripts/python.exe -m pip install -r requirements.txt
+
+# --- agent 核心 ---
+langchain>=1.0
+langgraph>=1.0
+langchain-openai>=1.0
+pydantic>=2.0
+pydantic-settings>=2.0
+
+# --- 会话持久化 (~/.anvil/sessions.db) ---
+#
+# 会一并带入 aiosqlite 和 sqlite-vec（向量扩展，约 10 MB）。
+# sqlite-vec 我们不用，但它是硬依赖。
+#
+# 注意: Windows 上必须开 WAL 模式，否则并发写入会 "database is locked"。
+# 详见 anvil/docs/sessions.md 第 9 节。
+langgraph-checkpoint-sqlite>=3.1.0

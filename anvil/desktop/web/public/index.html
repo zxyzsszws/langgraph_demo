@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>anvil · Web</title>
+
+    <!--
+      图标来自 anvil@logotyp.us.ico。原图是横向文字标识（4.71:1），缩到
+      16px 只剩一条认不出的墨线，所以方形 favicon 用的是切出来的首字母
+      "A"（见 tools/make_logo.py）。
+
+      多写几个尺寸而不是只给一个 32: 浏览器在标签栏、书签、任务栏、桌面
+      快捷方式里各取所需, 只给一个会由浏览器自己暴力缩放, 边缘发糊。
+    -->
+    <link rel="icon" type="image/png" sizes="16x16" href="/static/img/favicon-16.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/static/img/favicon-48.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/img/favicon-180.png" />
+    <link rel="mask-icon" href="/static/img/favicon-192.png" />
+
+    <!--
+      主题色跟随界面深色底。浏览器据它在移动端把地址栏染成同一色，
+      否则上方会留一条刺眼的白边。
+    -->
+    <meta name="theme-color" content="#0f1115" />
+  </head>
+  <body>
+    <noscript>anvil 需要启用 JavaScript。</noscript>
+    <div id="app"></div>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# 统一换行：仓库里存 LF，工作区按平台转换。
+# 不加这个的话 Windows 上每次提交都会冒出一堆 CRLF 警告，且跨平台
+# diff 会整文件标红。
+* text=auto eol=lf
+
+# 构建产物是压缩后的单行文件，按二进制处理（不做换行转换）
+anvil/desktop/static/** -text
+*.png binary
+*.ico binary
+*.jpg binary
