@@ -294,22 +294,21 @@ watch(
   text-align: left;
 }
 
-.ws-sessions {
-  padding: 2px 0 8px;
-}
+/* .ws-sessions / .ws-sess-empty 的布局在 main.css —— 那里才是全局
+ * 结构的真值。这里只管组件自己的东西，避免两处定义互相覆盖。 */
 
-.ws-sess-empty {
-  color: var(--dim);
-  font-size: 12px;
-  padding: 6px 10px;
-}
-
-/* 孤儿组：用虚线边框和斜体标出"这不是正常的分组" */
+/*
+ * 孤儿组：标出"这不是正常的分组"。
+ *
+ * 原来用的是四边虚线框。问题是它里面还套着 .ws-sessions 的左侧树线
+ * 和每个 .sess 自己的边框 —— 三层框叠在一起，虚线和实线互相干扰，
+ * 反而不如没有框清楚。
+ *
+ * 现在只靠两样东西区分：左侧树线用 --warn 而不是 --border（颜色不同），
+ * 标题用斜体。正好和普通工作区形成对比，又不多画一道线。
+ */
 .ws-orphan {
-  border: 1px dashed #4a5568;
-  border-radius: 6px;
-  padding: 6px 8px;
-  margin: 6px 4px;
+  padding: 2px 0 8px;
 }
 
 .ws-orphan-head {
@@ -321,5 +320,11 @@ watch(
 .ws-orphan .ws-name {
   color: var(--dim);
   font-style: italic;
+}
+
+/* 树线换个颜色就是最轻量的"这里不一样"信号，不用再加一层框。
+ * 缩进和间距沿用 main.css 的 .ws-sessions，这里只改颜色。 */
+.ws-orphan .ws-sessions {
+  border-left-color: var(--warn);
 }
 </style>

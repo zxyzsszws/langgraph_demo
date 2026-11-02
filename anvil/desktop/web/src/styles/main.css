@@ -117,6 +117,12 @@
   #ws-list { min-width: 0; }
   /* el-scrollbar 的 view 默认 inline-block 语义会造成多出几像素的横向溢出 */
   .ws-scroll .el-scrollbar__view { min-width: 0; }
+  /*
+    工作区标题行。**不画边框** —— 它在 el-collapse-item 的标题槽里，
+    外面已经有侧栏边和会话树线。原来写的
+    `border: 1px solid transparent` 是为了选中时不变形，但代价是永远
+    占着 2px，让整行比看起来矮一点；现在选中态只换背景色，不需要它。
+  */
   .ws {
     display: flex;
     align-items: center;
@@ -125,10 +131,9 @@
     border-radius: 6px;
     cursor: pointer;
     font-size: 12.5px;
-    border: 1px solid transparent;
   }
   .ws:hover { background: var(--panel-2); }
-  .ws.on { background: var(--panel-3); border-color: var(--border); }
+  .ws.on { background: var(--panel-3); }
   .ws-name {
     flex: 1;
     overflow: hidden;
@@ -160,16 +165,36 @@
   .ws-empty { font-size: 11.5px; color: var(--dim); padding: 6px 8px; line-height: 1.5; }
 
   #session-list { overflow-y: auto; flex: 1; padding: 8px; }
+  /*
+    会话条目。同样**不画边框**。
+
+    之前是 `border: 1px solid transparent` + 选中时 border-color，
+    结果选中条目外面是「自己的框 + .ws-sessions 的树线 + 折叠面板的框」
+    三层，看不出哪个是重点。
+
+    现在选中态用两样东西：淡背景 + 左侧一道强调色竖线。竖线是列表里
+    表示"当前项"最轻量的方式，而且和树线平行、颜色不同，不会糊在一起。
+    竖线用 ::before 画，不占布局宽度。
+  */
   .sess {
     padding: 9px 11px;
     border-radius: 7px;
     cursor: pointer;
     margin-bottom: 3px;
-    border: 1px solid transparent;
     position: relative;
   }
   .sess:hover { background: var(--panel-2); }
-  .sess.active { background: var(--panel-3); border-color: var(--border); }
+  .sess.active { background: var(--panel-3); }
+  .sess.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+  }
   .sess-title {
     font-size: 13px;
     white-space: nowrap;
@@ -558,45 +583,16 @@
     display: none;
     z-index: 60;
   }
-  #ctx-overlay.show { display: block; }
-
-  #ctx-panel {
-    position: fixed;
-    top: 5vh;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(940px, 92vw);
-    max-height: 90vh;
-    display: flex;
-    flex-direction: column;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: 0 18px 60px rgba(0,0,0,.6);
-    z-index: 61;
-    display: none;
-  }
-  #ctx-panel.show { display: flex; }
-
-  #ctx-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 13px 16px;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-  }
-  #ctx-head .title { font-size: 13px; font-weight: 600; }
-  #ctx-head .spacer { flex: 1; }
+  /*
+   * 上下文面板已经从「居中弹窗」换成 el-drawer，外壳由 Element 负责。
+   * 原来的 #ctx-overlay / #ctx-panel / #ctx-head / #ctx-stats 全是弹窗
+   * 时代的选择器，组件里已经没有这些 id —— 留着只会让人以为改它们有效。
+   *
+   * 下面从 .stat 开始的部分仍然在用（ContextPanel.vue 里没有重复定义
+   * .ctx-body / .ctx-sec / .ctx-pre）。
+   */
 
   /* 统计数字 */
-  #ctx-stats {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 12px 16px;
-    flex-shrink: 0;
-  }
   .stat {
     background: var(--code-bg);
     border: 1px solid var(--border);
@@ -609,69 +605,6 @@
   .stat.total .v { color: var(--accent); }
   .stat .sub { font-size: 10.5px; color: var(--dim); margin-top: 1px; }
 
-  #ctx-body {
-    overflow-y: auto;
-    padding: 4px 16px 16px;
-    flex: 1;
-  }
-  .ctx-sec { margin-top: 14px; }
-  .ctx-sec h4 {
-    font-size: 11.5px;
-    color: var(--dim);
-    text-transform: uppercase;
-    letter-spacing: .05em;
-    margin-bottom: 6px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .ctx-sec h4 .cnt { color: var(--accent); text-transform: none; letter-spacing: 0; }
-  .ctx-pre {
-    background: var(--code-bg);
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    padding: 10px 12px;
-    font-family: var(--mono);
-    font-size: 11.5px;
-    line-height: 1.55;
-    color: var(--text);
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 300px;
-    overflow-y: auto;
-  }
-  .ctx-msg {
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    margin-bottom: 8px;
-    overflow: hidden;
-  }
-  .ctx-msg .mh {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    background: var(--code-bg);
-    font-size: 11px;
-  }
-  .ctx-msg .role { font-weight: 600; }
-  .ctx-msg .role.user { color: var(--ok); }
-  .ctx-msg .role.assistant { color: var(--accent); }
-  .ctx-msg .role.tool { color: var(--plan); }
-  .ctx-msg .role.reminder { color: var(--warn); }
-  .ctx-msg .meta { color: var(--dim); font-family: var(--mono); }
-  .ctx-msg .mbody {
-    padding: 8px 10px;
-    font-family: var(--mono);
-    font-size: 11.5px;
-    line-height: 1.5;
-    color: var(--text);
-    white-space: pre-wrap;
-    word-break: break-word;
-    max-height: 180px;
-    overflow-y: auto;
-  }
-  .ctx-note { font-size: 11.5px; color: var(--dim); line-height: 1.6; }
 
   .toggle {
     display: inline-flex;
@@ -824,28 +757,19 @@
   color: var(--on-danger);
 }
 
-/* ---------- 上下文面板（组件化后不再用 id） ---------- */
-.overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  z-index: 60;
-}
-.ctx-panel {
-  position: fixed;
-  top: 5vh;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(940px, 92vw);
-  max-height: 90vh;
-  display: flex;
-  flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.6);
-  z-index: 61;
-}
+/* ---------- 上下文面板 ----------
+ *
+ * 外壳是 el-drawer，位置、宽度、圆角、阴影全归 Element 管。
+ *
+ * 这里曾经有一段 `.overlay` + `.ctx-panel { position: fixed; left: 50%;
+ * width: 940px }` —— 那是"居中弹窗"时代的样式。组件换成抽屉之后它
+ * 还在，把面板硬生生挪到了抽屉外面（抽屉 left=980 width=520，面板
+ * left=280 width=940），而且自己又画了一圈 border + shadow，和抽屉的
+ * 边叠成两层。
+ *
+ * 教训：改组件结构时，同一批选择器的**所有**版本都要清掉 —— id 版和
+ * class 版可能同时存在，只删一个等于没删。
+ */
 .ctx-head {
   display: flex;
   align-items: center;
@@ -951,12 +875,14 @@
 .model-sel option { background: var(--panel); color: var(--text); }
 
 /* ---------- 工具卡片状态（原来由 JS 加类，现在绑定在组件上） ---------- */
-.tool.ok .tool-status { color: var(--ok); }
-.tool.failed .tool-status { color: var(--err); }
-.tool.rejected { border-color: var(--err); }
-.tool.rejected .tool-status { color: var(--err); }
-.tool-body { display: none; }
-.tool.open .tool-body { display: block; }
+/*
+ * 工具卡片的状态色 / 展开态在文件前半部分（缩进的主样式块里）已经写过：
+ *   .tool-status.run/ok/bad、.tool.expanded .tool-body、.tool.rejected ...
+ *
+ * 这里原来还有一份重复定义，其中 `.tool.open .tool-body` 用的是已经
+ * 废弃的类名 —— 展开态现在是 .expanded（.open 会跟"被拒绝自动展开"
+ * 混淆）。重复规则删掉，避免改了 expanded 却不生效。
+ */
 
 /* ---------- plan 模式提示 ---------- */
 .plan-hint {
@@ -1094,10 +1020,17 @@
 .ws:hover .ws-new,
 .ws:hover .ws-del { opacity: 1; }
 .ws-new:hover { color: var(--accent); }
+/*
+ * 会话挂在所属工作区下面，用一条左侧树线表示从属关系。
+ *
+ * 这是整个侧栏里**唯一**表示层级关系的线。工作区自己不再画框
+ * （.ws 只在选中时给背景色），会话条目也不画框 —— 否则树线 + 条目框
+ * + 折叠面板边框会叠成三层，反而看不出谁属于谁。
+ */
 .ws-sessions {
-  padding: 2px 0 4px 10px;
+  padding: 2px 0 6px 10px;
   border-left: 1px solid var(--border);
-  margin-left: 12px;
+  margin-left: 14px;
 }
 .ws-sessions #session-list { max-height: none; overflow: visible; }
 .ws-sess-empty {

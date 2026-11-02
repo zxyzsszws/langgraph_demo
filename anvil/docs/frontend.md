@@ -51,7 +51,7 @@ html.dark {
 
 `AutoImport` 是必需的：`ElMessageBox` 这类函数式 API 不是组件，模板自动引入管不到。
 
-## 五个踩过的坑
+## 六个踩过的坑
 
 ### 1. vitest 要单独配一遍插件
 
@@ -131,6 +131,72 @@ import 'element-plus/es/components/message-box/style/css'
 .ws-new, .ws-del { opacity: 0; pointer-events: none; }
 .el-collapse-item__header:hover .ws-new { opacity: 1; pointer-events: auto; }
 ```
+
+### 6. 一个 box 套了七个边框
+
+界面上到处是「同一个框里出现好几条边」。最夸张的是一个会话条目：
+
+```text
+ASIDE                          侧栏右边框
+└ DIV (#ws-section)            下边框
+  └ el-collapse                上 + 下边框        ← Element 自带
+    └ el-collapse-item__wrap   下边框            ← Element 自带
+      └ .ws-sessions           左侧树线
+        └ .sess.active         自己的高亮框
+          └ el-tag             自己的边框        ← Element 自带
+```
+
+两个独立的原因叠在一起：
+
+**原因一：Element 按「独立控件」设计。** 它不知道这些组件是嵌套的，每个都自带 `border`。照搬下来就变成层层套框。
+
+**原因二：同一批规则在多个地方重复定义。** 这比第一个更隐蔽：
+
+| 选择器 | 重复的位置 | 后果 |
+|---|---|---|
+| `.sess` | `main.css` + `SessionList.vue` 的 scoped | scoped 赢，改 `main.css` 不生效 |
+| `.ws-sessions` | `main.css` + `WorkspaceList.vue` 的 scoped | 同上 |
+| `.ctx-body` / `.ctx-note` | `main.css` 里缩进版 + 非缩进版各一份 | 改哪份都可能被另一份盖掉 |
+| `.ctx-panel` | **`#ctx-panel`（id 版）和 `.ctx-panel`（class 版）** | 只删 id 版等于没删 |
+
+最后一条踩得最惨：组件换成 `el-drawer` 后，`main.css` 里还留着居中弹窗时代的
+
+```css
+.ctx-panel { position: fixed; left: 50%; width: min(940px, 92vw); }
+```
+
+它把面板硬生生挪到了抽屉外面——抽屉 `left=980 width=520`，面板 `left=280 width=940`，一半在屏幕中间飘着，自己还画一圈 `border` + `shadow`。
+
+**改组件结构时，同一批选择器的所有版本都要清掉。** id 版和 class 版可能同时存在。
+
+#### 规则
+
+> **每个视觉区块只留一层分隔线。分隔线由结构决定，不由组件决定。**
+
+具体到本项目：
+
+| 层 | 谁负责 | 用什么 |
+|---|---|---|
+| 侧栏与主区 | `#sidebar` | `border-right` |
+| 侧栏内区块 | `#ws-section` | `border-bottom` |
+| 工作区 → 会话的从属 | `.ws-sessions` | `border-left`（唯一一条树线） |
+| 当前会话 | `.sess.active` | 背景色 + `::before` 竖线 |
+| 卡片（.stat / .tool / .ctx-msg） | 自己 | `border` |
+| Element 组件 | **谁都不负责** | 全部 `border: 0` |
+
+判断标准很具体：**如果一个 border 的外侧还有另一层 border，且两者间距小于 8px，它就是多余的。**
+
+#### 测试
+
+jsdom 没有布局引擎，量不出「视觉上有几层边」。所以 `tests/border-structure.test.js` 守的是**结构性不变量**：
+
+- Element 的 `.el-collapse` / `.el-input__inner` / `.el-tag` / `.el-select` 声明了 `border: 0`
+- `.ws` / `.sess` 的声明块里**不出现** `border`
+- `.sess.active` 用 `::before` + `background: var(--accent)` 表示选中
+- `.ctx-panel` 的声明块数量为 **0**（旧的 fixed 版必须彻底消失）
+- `.sess` / `.ws-sessions` 在 `main.css` 里各只有 1 处，组件 scoped 里 0 处
+
+这里有个写测试的坑：**解析 CSS 的辅助函数必须同时支持单行块和跨行块**。`main.css` 里两种写法都有，只认跨行的解析器会漏掉 `.sess.active { ... }` 这种单行规则，于是「不该有 border」的断言看不到真实的 border 声明，测试变成假绿。
 
 ## 测试怎么改的
 

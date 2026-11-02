@@ -163,18 +163,113 @@ html .el-popper.is-light .el-popper__arrow::before {
   border-color: var(--border);
 }
 
-/* 输入框的底色比面板略深，跟现有的 #input 一致 */
-html .el-input__wrapper,
-html .el-textarea__inner {
+/* 树/列表的选中态用品牌色淡底，而不是 Element 默认的蓝白 */
+html .el-tree-node.is-current > .el-tree-node__content {
+  background-color: var(--el-color-primary-light-9);
+}
+
+/* ---------------------------------------------------------------- 结构边框
+ *
+ * Element 的组件几乎每个都自带 border，它是按"独立控件"设计的：
+ * 一个 el-collapse 自带上下边框，一个 el-input 自带四周边框。
+ *
+ * 但我们的界面是**嵌套**的：侧栏 -> 工作区列表 -> 折叠项 -> 会话列表
+ * -> 会话条目。照搬下来就是一个会话条目外面套 7 层边框，视觉上糊成
+ * 一团，而且真正想表达的结构（哪些是一个工作区的会话）反而看不出来。
+ *
+ * 规则：**每个视觉区块只留一层分隔线**。分隔线由结构本身决定 ——
+ * #ws-section 的下边框、.ws-sessions 的左侧树线。Element 组件负责
+ * 排版和交互，不负责画边框。
+ *
+ * 判断标准很具体：如果一个 border 的外侧还有另一层 border，且两者
+ * 间距小于 8px，它就是多余的。
+ * ------------------------------------------------------------------ */
+
+/* 折叠面板：外壳不画框。它包的是整个左侧列表，而列表两侧本来就有
+ * 侧栏边和会话树线，再叠加就等于给同一块区域画三道框。 */
+html .el-collapse,
+html .el-collapse-item__header,
+html .el-collapse-item__wrap {
+  border: 0;
+}
+
+/* 折叠项之间用留白分隔，不用下划线 —— 下划线和展开区的背景色块
+ * 挨在一起，看起来像两条平行线。 */
+html .el-collapse-item__header {
+  height: auto;
+  line-height: inherit;
+  padding: 0;
+}
+html .el-collapse-item__wrap {
+  background: transparent;
+}
+
+/* 输入框：描边由 .el-input__wrapper 的 box-shadow 负责（下面那条
+ * 规则）。内层 input 再画一圈就是双线，而且两者颜色略深浅不同，
+ * 看起来像"框没对齐"。
+ *
+ * 多行输入（textarea）的结构不一样：没有 wrapper，描边就画在
+ * .el-textarea__inner 自己身上。但有些地方（如 .btw-input）会把
+ * .el-textarea 当容器再加一道 border，于是又是双线。统一成：
+ * 外壳不画框，描边只在最内层的可编辑元素上。 */
+html .el-input__inner {
+  border: 0;
+  background: transparent;
+}
+
+/* 输入框的底色比面板略深，跟现有的 #input 一致。描边用 inset 阴影
+ * 而不是 border —— 这样焦点态只换颜色，不会因为边框宽度变化而抖动。 */
+html .el-input__wrapper {
   background-color: var(--panel-2);
   box-shadow: 0 0 0 1px var(--border) inset;
 }
-html .el-input__wrapper.is-focus,
+html .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+/* 多行输入的容器同样不画框 */
+html .el-textarea {
+  border: 0;
+}
+html .el-textarea__inner {
+  border: 0;
+  background-color: var(--panel-2);
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
 html .el-textarea__inner:focus {
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
-/* 树/列表的选中态用品牌色淡底，而不是 Element 默认的蓝白 */
-html .el-tree-node.is-current > .el-tree-node__content {
-  background-color: var(--el-color-primary-light-9);
+/* 标签：用背景色区分层级，不用边框。边框在小尺寸下（10px 字）会
+ * 把颜色压成灰，反而看不出是什么类型。 */
+html .el-tag {
+  border: 0;
+}
+
+/* 按钮：只有描边样式才需要边框，文字/朴素按钮不要。 */
+html .el-button.is-text,
+html .el-button--text {
+  border: 0;
+}
+
+/* 实色按钮自带 1px 边框，颜色和背景一样 —— 纯属多余，而且在
+ * border-radius 处会溢出一圈。去掉。 */
+html .el-button--primary,
+html .el-button--success,
+html .el-button--warning,
+html .el-button--danger {
+  border: 0;
+}
+
+/* 下拉/选择框：Element 的 .el-select 外壳自带 border，内层的
+ * .el-select__wrapper 又用 box-shadow 画了一道 inset 描边。同色同宽，
+ * 叠在一起就是双线。只留 wrapper 那道 —— 它才是跟随焦点变色的一层。 */
+html .el-select .el-select__wrapper {
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+html .el-select .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+html .el-select {
+  border: 0;
 }

@@ -220,23 +220,14 @@ function commit(s) {
   text-align: center;
 }
 
-.sess {
-  position: relative;
-  padding: 7px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  border: 1px solid transparent;
-}
-
-.sess:hover {
-  background: var(--panel-2);
-}
-
-.sess.active {
-  background: var(--el-color-primary-light-9);
-  border-color: var(--accent);
-}
-
+/*
+ * .sess 的布局、悬停、选中态都在 main.css —— 同一份东西在两处定义，
+ * scoped 会赢，于是 main.css 改了没用。这里只留 main.css 管不到的那部分。
+ *
+ * 曾经这里还写着 `border: 1px solid transparent` + 选中时
+ * `border-color: var(--accent)`，导致选中条目外面同时有：自己的框、
+ * .ws-sessions 的树线、折叠面板的框，三层叠在一起。
+ */
 .sess.archived {
   opacity: 0.55;
 }
