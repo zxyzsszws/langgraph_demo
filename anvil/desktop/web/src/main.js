@@ -1,11 +1,13 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import { initTheme } from './lib/theme'
 
 // 顺序有讲究：
 //   1. Element Plus 的组件级样式（按需引入时由插件自动注入，这里只补
 //      基础变量和重置）
-//   2. main.css —— 项目自己的布局与组件样式
-//   3. element-theme.css —— 把 el-* 变量指向项目变量，必须最后加载
+//   2. themes.css —— 主题变量（--bg / --panel / --accent …）
+//   3. main.css —— 项目自己的布局与组件样式，全部引用上面的变量
+//   4. element-theme.css —— 把 el-* 变量指向项目变量，必须最后加载
 //      才能覆盖前两者
 import 'element-plus/theme-chalk/dark/css-vars.css'
 /*
@@ -21,14 +23,15 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
  * 圆角和内边距。看起来就像“渲染坏了”。
  */
 import 'element-plus/es/components/message-box/style/css'
+import './styles/themes.css'
 import './styles/main.css'
 import './styles/element-theme.css'
 
-// 深色模式：Element Plus 靠 `html.dark` 这个类切换。
+// 在挂载**之前**应用主题。
 //
-// 项目本身只有深色主题（main.css 的 :root 就是深色取值），没有亮色
-// 版本，所以这里无条件挂上，不做跟随系统的判断 —— 做了反而会出现
-// "el-* 组件变亮、项目面板还是深色" 的割裂。
-document.documentElement.classList.add('dark')
+// 放这里是刻意的：initTheme 会同步读 localStorage 并写 data-theme，
+// 如果放到 onMounted 里，首帧会先用默认主题渲染一遍再跳变 —— 深色
+// 主题切浅色时能看到明显的闪白。样式计算阶段就定好就没有这个窗口。
+initTheme()
 
 createApp(App).mount('#app')

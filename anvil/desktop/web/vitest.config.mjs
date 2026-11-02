@@ -81,6 +81,20 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['tests/**/*.test.js'],
     globals: true,
+
+    /*
+     * 单个用例 10s，比 Vitest 默认的 5s 宽。
+     *
+     * 有几个用例会完整挂载整个 `App`（包含全部 Element Plus 组件、
+     * 多个抽屉/对话框），单次就要 2-5 秒。这是它们**本身的**代价，
+     * 不是 bug —— 但 5s 的默认值下，机器稍忙或前面跑的用例稍多就会
+     * 翻红，报的还是 "Test timed out" 而不是真的断言失败。
+     *
+     * 放宽到 10s 而不是拆测试：拆开也得付同样的挂载开销，只是把
+     * 时间摊到多个用例上，反而更慢。真正变慢的话 10s 也拦得住。
+     */
+    testTimeout: 10000,
+
     server: {
       deps: {
         /**

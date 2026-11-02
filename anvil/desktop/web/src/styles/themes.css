@@ -1,0 +1,176 @@
+/**
+ * 主题定义。
+ *
+ * 每个主题只声明**一组变量**，其余全部由它们派生。切换方式是在
+ * `<html>` 上换 `data-theme` 的值 —— 因为 Element 的 `--el-*` 也是
+ * 指向这些变量的（见 element-theme.css），换一处两边一起变。
+ *
+ * 为什么放 CSS 而不是 JS 对象
+ * ===========================
+ *
+ * 主题在**首帧之前**就要生效。如果用 JS 读配置再写 inline style，
+ * 页面会先闪一下默认主题（FOUC），深色主题尤其明显。CSS 变量由浏览器
+ * 在样式计算阶段就应用，没有这个窗口。
+ *
+ * 为什么每个主题都完整列一遍变量
+ * ==============================
+ *
+ * 试过"只写差异，其余继承 `:root`"。结果是新增一个变量时很容易忘了
+ * 给某个主题补上，于是那个主题下出现默认深色的残留 —— 比如浅色主题里
+ * 一块深灰的卡片。完整列出来虽然啰嗦，但漏写会**立刻**表现成该主题
+ * 颜色不对，而不是悄悄继承到别的主题上。
+ */
+
+/* ---------------------------------------------------------------- 深色（默认）
+ *
+ * 原始配色。中性偏蓝的冷灰，长时间盯屏不刺眼。
+ * ------------------------------------------------------------------ */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1e222b;
+  --panel-3: #252a34;
+  --border: #2a2f3a;
+  --text: #e6e9ef;
+  --muted: #8b93a3;
+  --dim: #5c6370;
+
+  --accent: #5b9cf8;
+  --ok: #4ec9a5;
+  --warn: #e3b341;
+  --err: #f2777a;
+  --plan: #bb9af7;
+  --build: #4ec9a5;
+  --tool: #7aa2f7;
+
+  /* 派生：滚动条、代码块背景、用户气泡、阴影 */
+  --scroll-thumb: #333a47;
+  --scroll-thumb-hover: #414a5a;
+  --code-bg: #12151b;
+  --user-bubble: #1d2b3d;
+  --user-bubble-border: #2f4360;
+  --shadow-lg: rgba(0, 0, 0, 0.5);
+  --shadow-sm: rgba(0, 0, 0, 0.3);
+  --on-accent: #0b1220;
+  --on-danger: #1a0d0e;
+}
+
+/* ---------------------------------------------------------------- 浅色
+ *
+ * 白天 / 强光环境。不是把深色反相 —— 反相出来的浅色对比度普遍不够，
+ * 而且品牌色会变成脏灰。这里重新选了一组：背景接近白但带一点暖，
+ * 免得纯白刺眼；文字用近黑而不是纯黑，减少视觉疲劳。
+ *
+ * accent 从 #5b9cf8 调深到 #2563eb —— 同一个蓝在白底上要压深才够
+ * 对比度（WCAG AA 要求正文 4.5:1）。
+ * ------------------------------------------------------------------ */
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f7f8fa;
+  --panel: #ffffff;
+  --panel-2: #f2f4f7;
+  --panel-3: #e8ecf1;
+  --border: #d8dde5;
+  --text: #1a1f29;
+  --muted: #5a6472;
+  --dim: #8d97a6;
+
+  --accent: #2563eb;
+  --ok: #0f9d76;
+  --warn: #b7791f;
+  --err: #d93f42;
+  --plan: #7c3aed;
+  --build: #0f9d76;
+  --tool: #2563eb;
+
+  --scroll-thumb: #c9d0da;
+  --scroll-thumb-hover: #aeb7c4;
+  --code-bg: #f0f2f5;
+  --user-bubble: #e8f0fe;
+  --user-bubble-border: #c3d8fb;
+  --shadow-lg: rgba(20, 28, 40, 0.16);
+  --shadow-sm: rgba(20, 28, 40, 0.09);
+  /* 浅色主题里 accent 够深，文字要用白色 */
+  --on-accent: #ffffff;
+  --on-danger: #ffffff;
+}
+
+/* ---------------------------------------------------------------- 暖色（Sepia）
+ *
+ * 降低蓝光。背景用米黄，文字用深棕 —— 类似电子书的配色。
+ * 适合夜间长时间阅读，不容易像纯深色那样在切换窗口时刺眼睛。
+ * ------------------------------------------------------------------ */
+[data-theme='sepia'] {
+  color-scheme: light;
+
+  --bg: #f4ecd8;
+  --panel: #faf3e3;
+  --panel-2: #f0e6d2;
+  --panel-3: #e5d9c0;
+  --border: #d8c9ab;
+  --text: #3b3226;
+  /* 原为 #7a6a52（对比度 4.45，差一点点没过 WCAG AA）。
+     压深到 4.7 —— 米黄底上文字天生对比度低，别再省这一点。 */
+  --muted: #6d5d45;
+  --dim: #9a8a70;
+
+  --accent: #b45309;
+  --ok: #3f7a45;
+  --warn: #a16207;
+  --err: #b91c1c;
+  --plan: #7e22ce;
+  --build: #3f7a45;
+  --tool: #b45309;
+
+  --scroll-thumb: #d8c9ab;
+  --scroll-thumb-hover: #c4b394;
+  --code-bg: #efe4cd;
+  --user-bubble: #ece0c4;
+  --user-bubble-border: #d8c9ab;
+  --shadow-lg: rgba(90, 70, 40, 0.18);
+  --shadow-sm: rgba(90, 70, 40, 0.1);
+  --on-accent: #fffaf0;
+  --on-danger: #fffaf0;
+}
+
+/* ---------------------------------------------------------------- 高对比
+ *
+ * 无障碍主题。纯黑底 + 纯白字（21:1），品牌色换成更亮的青蓝，
+ * 保证在纯黑上也有足够对比。给对比度敏感或弱视的用户用。
+ *
+ * 这个主题**故意**不做柔化处理 —— 边界清晰比视觉柔和重要。
+ * ------------------------------------------------------------------ */
+[data-theme='contrast'] {
+  color-scheme: dark;
+
+  --bg: #000000;
+  --panel: #0a0a0a;
+  --panel-2: #141414;
+  --panel-3: #1f1f1f;
+  --border: #6b6b6b;
+  --text: #ffffff;
+  --muted: #c8c8c8;
+  --dim: #9a9a9a;
+
+  --accent: #4dd0ff;
+  --ok: #3ddc84;
+  --warn: #ffd166;
+  --err: #ff6b6b;
+  --plan: #c99bff;
+  --build: #3ddc84;
+  --tool: #4dd0ff;
+
+  --scroll-thumb: #6b6b6b;
+  --scroll-thumb-hover: #9a9a9a;
+  --code-bg: #0a0a0a;
+  --user-bubble: #14212b;
+  --user-bubble-border: #4dd0ff;
+  --shadow-lg: rgba(0, 0, 0, 0.9);
+  --shadow-sm: rgba(0, 0, 0, 0.85);
+  --on-accent: #000000;
+  --on-danger: #000000;
+}

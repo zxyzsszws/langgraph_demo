@@ -55,17 +55,57 @@
     >
       上下文
     </el-button>
+
+    <!--
+      主题选择器。
+
+      用 el-dropdown 而不是 el-select：主题是"一次性选一个"的设置，
+      而不是表单字段；下拉菜单可以顺便显示每个主题的说明（hint），
+      select 的 option 放不下两行。
+
+      `data-theme-opt` 给测试定位用 —— el-dropdown-item 渲染出来的
+      结构由 Element 控制，没有稳定的选择器。
+    -->
+    <el-dropdown trigger="click" class="theme-sel" @command="$emit('set-theme', $event)">
+      <el-button class="icon-btn theme-btn" text title="切换主题">
+        {{ currentLabel }}
+      </el-button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-for="t in themes"
+            :key="t.id"
+            :command="t.id"
+            :data-theme-opt="t.id"
+            :class="['theme-item', { on: t.id === theme }]"
+          >
+            <span class="theme-name">{{ t.label }}</span>
+            <span class="theme-hint">{{ t.hint }}</span>
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
   </div>
 </template>
 
 <script setup>
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   threadId: { type: String, default: '' },
   mode: { type: String, default: 'build' },
   model: { type: String, default: '' },
   models: { type: Array, default: () => [] },
+  theme: { type: String, default: 'dark' },
+  themes: { type: Array, default: () => [] },
 })
-defineEmits(['toggle-sidebar', 'set-mode', 'set-model', 'show-context'])
+const emit = defineEmits(['toggle-sidebar', 'set-mode', 'set-model', 'show-context', 'set-theme'])
+
+/** 当前主题的中文名。找不到时退回 id，至少不会显示空白。 */
+const currentLabel = computed(() => {
+  const hit = props.themes.find((t) => t.id === props.theme)
+  return hit ? hit.label : props.theme
+})
 </script>
 
 <style scoped>
@@ -104,5 +144,34 @@ defineEmits(['toggle-sidebar', 'set-mode', 'set-model', 'show-context'])
 
 .icon-btn {
   font-size: 13px;
+}
+
+/*
+ * 主题菜单项。
+ *
+ * 两行：主题名 + 一句话说明。只写名字（深色/浅色/暖色）用户不知道
+ * 差别在哪，尤其"暖色"和"深色"哪个不刺眼，得试过才知道。
+ */
+.theme-item {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.35;
+  padding: 6px 14px !important;
+}
+.theme-name {
+  font-size: 13px;
+}
+.theme-hint {
+  font-size: 11px;
+  color: var(--dim);
+}
+/* 当前主题打勾 */
+.theme-item.on .theme-name::after {
+  content: ' ✓';
+  color: var(--accent);
+}
+.theme-item.on .theme-name {
+  color: var(--accent);
 }
 </style>

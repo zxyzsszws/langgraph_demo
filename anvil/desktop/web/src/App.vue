@@ -25,10 +25,13 @@
         :mode="mode"
         :model="model"
         :models="models"
+        :theme="theme"
+        :themes="themes"
         @toggle-sidebar="sidebarVisible = !sidebarVisible"
         @set-mode="switchMode"
         @set-model="switchModel"
         @show-context="openContext"
+        @set-theme="switchTheme"
       />
 
       <div id="chat" ref="chatEl">
@@ -126,6 +129,7 @@ import { api } from './lib/api'
 import { useChat } from './composables/useChat'
 import { askConfirm } from './composables/useConfirm'
 import { shouldStick } from './lib/markdown'
+import { THEMES, getTheme, setTheme } from './lib/theme'
 import AppSidebar from './components/AppSidebar.vue'
 import BtwPanel from './components/BtwPanel.vue'
 import Composer from './components/Composer.vue'
@@ -147,6 +151,9 @@ const model = ref('')
 const models = ref([])
 const commands = ref([])
 const skills = ref([])
+const themes = THEMES
+// 初始值来自 main.js 里已经执行过的 initTheme()，两边读的是同一个模块状态
+const theme = ref(getTheme())
 const sessions = ref([])
 const workspaces = ref([])
 const pickerVisible = ref(false)
@@ -488,6 +495,20 @@ async function switchModel(next) {
     const s = sessions.value.find((x) => x.thread_id === threadId.value)
     model.value = s?.model || model.value
   }
+}
+
+// ---------------------------------------------------------------- 主题
+/**
+ * 切换主题。
+ *
+ * 只改 `<html data-theme>` 和 localStorage，不碰任何组件状态 ——
+ * 配色全部走 CSS 变量，组件不需要知道主题存在。
+ *
+ * 不写 addNote：主题切换是即时可见的视觉反馈，再弹一条提示反而
+ * 撞在正在读的内容上。
+ */
+function switchTheme(next) {
+  theme.value = setTheme(next)
 }
 
 // ---------------------------------------------------------------- 工作区

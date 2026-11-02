@@ -31,6 +31,7 @@ anvil/docs/
 ├── thinking.md               思考过程：前后端可见、绝不进 context
 ├── compact.md                会话压缩 /compact：预算、模板、注入、撤销
 ├── frontend.md               前端：Vue 3 + Element Plus，壳换库内容不换
+├── themes.md                 主题：四套配色、变量结构、color-mix 派生
 ├── pi-context-research.md    调研 pi 的 context 注入与斜杠命令
 └── probes/                   实测脚本（产出上述数据）
 ```
@@ -119,6 +120,13 @@ anvil/docs/
 工具结果/思考块）保持自定义。文档记录了这条分界线的理由、主题映射方式、
 按需引入的体积账，以及三个具体的坑：vitest 要单独配插件、`@update:model-value`
 写成 `visible && ...` 会把面板凭空关掉、`opacity: 0` 的按钮仍然可点。
+
+### [themes.md](themes.md) — 主题
+
+四套配色（深色 / 浅色 / 暖色 / 高对比），顶栏切换，存 localStorage。
+换主题等于换 `<html data-theme>`，组件只看 CSS 变量，不知道主题存在。
+文档记录了为什么放 CSS 不放 JS（首帧闪白）、为什么每个主题完整列一遍变量、
+Element 的派生色怎么用 color-mix 跟着主题走，以及 sepia 对比度差 0.05 的返工。
 
 ### [pi-context-research.md](pi-context-research.md) — pi 机制调研
 

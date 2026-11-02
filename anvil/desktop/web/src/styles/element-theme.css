@@ -50,27 +50,38 @@
  * dark-2 是往黑方向混。手写这几个值虽然笨，但比运行时算色更可控，
  * 也避免引入额外的 color 混色依赖。
  * ------------------------------------------------------------------ */
-html.dark {
-  /* 品牌色 */
+/*
+ * 派生色用 color-mix 现算，而不是手写固定值。
+ *
+ * 原来是六个硬编码的蓝色（#7db4fa / #9ac6fb / ...），只对 #5b9cf8 成立。
+ * 换主题时它们不会跟着变 —— 结果是换了主题之后主体是新的品牌色，但按钮
+ * hover、选中态、焦点框还是原来的蓝，看起来像没换干净。
+ *
+ * color-mix 在样式计算阶段求值，主题变量一变它自动重算。Element 的算法是
+ * light-N = 往背景色方向混 N×10%，dark-N = 往黑色方向混 N×10%。
+ */
+html.dark,
+html {
+  /* 品牌色 —— 全部由 --accent 派生 */
   --el-color-primary: var(--accent);
-  --el-color-primary-light-3: #7db4fa;
-  --el-color-primary-light-5: #9ac6fb;
-  --el-color-primary-light-7: #b8d8fc;
-  --el-color-primary-light-8: #2b3b52;
-  --el-color-primary-light-9: #1d2b3d;
-  --el-color-primary-dark-2: #4983d6;
+  --el-color-primary-light-3: color-mix(in srgb, var(--accent) 70%, var(--bg));
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 50%, var(--bg));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 20%, var(--bg));
+  --el-color-primary-light-9: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --el-color-primary-dark-2: color-mix(in srgb, var(--accent) 80%, #000);
 
-  /* 语义色 */
+  /* 语义色 —— 同理，浅底往 --bg 混 */
   --el-color-success: var(--ok);
-  --el-color-success-light-9: #16302a;
+  --el-color-success-light-9: color-mix(in srgb, var(--ok) 15%, var(--bg));
   --el-color-warning: var(--warn);
-  --el-color-warning-light-9: #332b14;
+  --el-color-warning-light-9: color-mix(in srgb, var(--warn) 15%, var(--bg));
   --el-color-danger: var(--err);
-  --el-color-danger-light-9: #3a2023;
+  --el-color-danger-light-9: color-mix(in srgb, var(--err) 15%, var(--bg));
   --el-color-error: var(--err);
-  --el-color-error-light-9: #3a2023;
+  --el-color-error-light-9: color-mix(in srgb, var(--err) 15%, var(--bg));
   --el-color-info: var(--muted);
-  --el-color-info-light-9: #23262f;
+  --el-color-info-light-9: color-mix(in srgb, var(--muted) 15%, var(--bg));
 
   /* 背景与面板 */
   --el-bg-color: var(--panel);
@@ -101,14 +112,14 @@ html.dark {
   --el-fill-color-darker: var(--panel-3);
 
   /* 遮罩层：抽屉/对话框后面压暗 */
-  --el-mask-color: rgba(0, 0, 0, 0.6);
-  --el-overlay-color-lighter: rgba(0, 0, 0, 0.6);
+  --el-mask-color: color-mix(in srgb, var(--bg) 55%, transparent);
+  --el-overlay-color-lighter: color-mix(in srgb, var(--bg) 55%, transparent);
 
-  /* 阴影 */
-  --el-box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --el-box-shadow-light: 0 2px 12px rgba(0, 0, 0, 0.4);
-  --el-box-shadow-lighter: 0 2px 8px rgba(0, 0, 0, 0.3);
-  --el-box-shadow-dark: 0 12px 32px rgba(0, 0, 0, 0.6);
+  /* 阴影：深色主题里阴影要重，浅色主题里要淡，否则像脏污 */
+  --el-box-shadow: 0 8px 24px var(--shadow-lg);
+  --el-box-shadow-light: 0 2px 12px var(--shadow-sm);
+  --el-box-shadow-lighter: 0 2px 8px var(--shadow-sm);
+  --el-box-shadow-dark: 0 12px 32px var(--shadow-lg);
 
   /* 禁用态 */
   --el-disabled-bg-color: var(--panel-2);
@@ -123,47 +134,47 @@ html.dark {
  * ------------------------------------------------------------------ */
 
 /* 滚动条与项目其余部分保持一致 */
-html.dark .el-scrollbar__thumb {
-  background-color: #333a47;
+html .el-scrollbar__thumb {
+  background-color: var(--scroll-thumb);
 }
-html.dark .el-scrollbar__thumb:hover {
-  background-color: #414a5a;
+html .el-scrollbar__thumb:hover {
+  background-color: var(--scroll-thumb-hover);
 }
 
 /* 描边按钮在深色底上要能看出边框 */
-html.dark .el-button--default {
+html .el-button--default {
   background: var(--panel-2);
   border-color: var(--border);
   color: var(--text);
 }
-html.dark .el-button--default:hover {
+html .el-button--default:hover {
   background: var(--panel-3);
   border-color: var(--accent);
   color: var(--accent);
 }
 
 /* 卡片/弹层不要额外加浅色描边 */
-html.dark .el-popper.is-light {
+html .el-popper.is-light {
   background: var(--panel-2);
   border-color: var(--border);
 }
-html.dark .el-popper.is-light .el-popper__arrow::before {
+html .el-popper.is-light .el-popper__arrow::before {
   background: var(--panel-2);
   border-color: var(--border);
 }
 
 /* 输入框的底色比面板略深，跟现有的 #input 一致 */
-html.dark .el-input__wrapper,
-html.dark .el-textarea__inner {
+html .el-input__wrapper,
+html .el-textarea__inner {
   background-color: var(--panel-2);
   box-shadow: 0 0 0 1px var(--border) inset;
 }
-html.dark .el-input__wrapper.is-focus,
-html.dark .el-textarea__inner:focus {
+html .el-input__wrapper.is-focus,
+html .el-textarea__inner:focus {
   box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
 /* 树/列表的选中态用品牌色淡底，而不是 Element 默认的蓝白 */
-html.dark .el-tree-node.is-current > .el-tree-node__content {
+html .el-tree-node.is-current > .el-tree-node__content {
   background-color: var(--el-color-primary-light-9);
 }

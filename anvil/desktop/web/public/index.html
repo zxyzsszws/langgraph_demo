@@ -20,10 +20,38 @@
     <link rel="mask-icon" href="/static/img/favicon-192.png" />
 
     <!--
-      主题色跟随界面深色底。浏览器据它在移动端把地址栏染成同一色，
-      否则上方会留一条刺眼的白边。
+      theme-color 跟随实际主题。
+
+      写死在 HTML 里的话，浅色主题下浏览器地址栏仍是深色，上方像贴了
+      一条黑边。这段脚本必须在样式表之前跑：它同步读 localStorage 并
+      把 data-theme 和背景色定好，否则首帧会先按默认深色画一次再跳变，
+      切换主题时能看到闪白。
+
+      meta 标签本身必须存在 —— 脚本只负责改它的 content。没有这个标签，
+      移动端地址栏会直接用浏览器默认色。
+
+      这里重复了一份主题背景色（和 themes.css 的 --bg 对应）。虽然分两处
+      不太好，但这是唯一能在 CSS 加载**之前**生效的办法。色值变了要两边
+      同步，tests/theme.test.js 会盯着。
     -->
     <meta name="theme-color" content="#0f1115" />
+    <script>
+      (function () {
+        var BG = { dark: '#0f1115', light: '#f7f8fa', sepia: '#f4ecd8', contrast: '#000000' }
+        var theme = 'dark'
+        try {
+          theme = localStorage.getItem('anvil.theme') || 'dark'
+        } catch (e) {
+          /* localStorage 被禁，用默认 */
+        }
+        if (!BG[theme]) theme = 'dark'
+        document.documentElement.setAttribute('data-theme', theme)
+        document.documentElement.classList.add('dark')
+        document.documentElement.style.background = BG[theme]
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.setAttribute('content', BG[theme])
+      })()
+    </script>
   </head>
   <body>
     <noscript>anvil 需要启用 JavaScript。</noscript>
