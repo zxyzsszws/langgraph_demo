@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from anvil.agents import BtwAgent
@@ -468,14 +470,15 @@ class TestBtwContext:
         from anvil.api.messages import MessageService
 
         src = inspect.getsource(MessageService._btw_context)
-        assert '"role": role' in src
-        assert '"content": text' in src
+        assert '"role": "user"' in src
+        assert '"role": "assistant"' in src
 
     def test_skips_system_messages(self):
         """主会话的 system 消息不进 btw。
 
         btw 有自己的 system prompt, 混进来会出现两份身份说明 ——
-        模型可能照着旧的那份回答。
+        模型可能照着旧的那份回答。system 只出现在开头, 丢掉它不影响
+        后续前缀的连续性(实测命中率不变)。
         """
         import inspect
 
@@ -484,18 +487,56 @@ class TestBtwContext:
         src = inspect.getsource(MessageService._btw_context)
         assert 'SystemMessage' in src
 
-    def test_folds_tool_results_into_user_messages(self):
-        """工具结果折成 user 消息并标注来源。
+    def test_tool_calls_are_preserved_not_flattened(self):
+        """工具交互必须**原样保留**, 不能压平成纯对话。
 
-        原样塞进去会让模型以为那是用户说的话。
+        这是 prompt cache 的关键。provider 按 ``tools -> system ->
+        messages`` 的 token 序列逐块匹配, 这里只要改动任何一条消息的
+        角色、内容或顺序, 从那一条起后面全部对不上。
+
+        曾经把工具交互压平成 ``user: "[read result] ..."`` —— 看起来更
+        干净, 但真实会话下命中率从 95% 掉到 19%, 而且如果同时给 btw
+        传了相同的 tools, 前缀在 tools 段命中、messages 段立刻分叉,
+        反而比完全不带 tools 更差。
+
+        这里用**行为**验证, 不看源码文本 —— 源码断言之类的东西改个
+        注释就会误报, 而且测不出真实形状。
         """
-        import inspect
+        import pathlib as _p
+        import tempfile
 
-        from anvil.api.messages import MessageService
+        from anvil.api import ApiService
+        from anvil.store.db import SessionStore
 
-        src = inspect.getsource(MessageService._btw_context)
-        assert 'ToolMessage' in src
-        assert 'result]' in src
+        with tempfile.TemporaryDirectory() as d:
+            store = SessionStore.open(_p.Path(d) / "s.db")
+            svc = ApiService(store=store, cwd=d)
+            try:
+                tid = "test-main-flat"
+                arun(_seed_with_tool(store, tid))
+
+                ctx = arun(svc.messages._btw_context(tid))
+                roles = [c["role"] for c in ctx]
+                assert roles == ["user", "assistant", "tool"], roles
+
+                tool_msg = ctx[2]
+                assert tool_msg["tool_call_id"] == "c1"
+                assert tool_msg["name"] == "bash"
+                assert tool_msg["content"] == "a.txt" + chr(10) + "b.txt", (
+                    "工具结果被改写了: %r" % tool_msg["content"]
+                )
+
+                ai_msg = ctx[1]
+                calls = ai_msg["tool_calls"]
+                assert len(calls) == 1
+                assert calls[0]["id"] == "c1"
+                assert calls[0]["type"] == "function"
+                assert calls[0]["function"]["name"] == "bash"
+                # arguments 必须是 JSON 字符串, 与 OpenAI wire format 一致
+                assert isinstance(calls[0]["function"]["arguments"], str)
+                assert json.loads(calls[0]["function"]["arguments"]) == {}
+            finally:
+                svc.close()
 
     def test_context_only_on_first_turn(self):
         """靠 ``fresh`` 开关控制 —— 不是每轮都拼。"""
@@ -551,8 +592,11 @@ class TestBtwContext:
             finally:
                 svc.close()
 
-    def test_tool_results_are_labelled(self):
-        """工具结果转成 ``[bash result]`` 这样的带标签文本。"""
+    def test_tool_results_keep_their_wire_shape(self):
+        """工具消息原样保留: 角色 tool + tool_call_id + name。
+
+        这是缓存命中的前提。压平成 user 文本会让从那条起的前缀全部失效。
+        """
         import pathlib as _p
         import tempfile
 
@@ -567,10 +611,55 @@ class TestBtwContext:
                 arun(_seed_with_tool(store, tid))
 
                 ctx = arun(svc.messages._btw_context(tid))
-                texts = [c["content"] for c in ctx]
-                assert any("[bash result]" in t for t in texts), texts
-                # 全部是 user/assistant, 不该漏出 tool 角色
-                assert all(c["role"] in ("user", "assistant") for c in ctx)
+                tool_msgs = [c for c in ctx if c["role"] == "tool"]
+                assert tool_msgs, f'工具消息丢了: {ctx}'
+                for m in tool_msgs:
+                    assert m["tool_call_id"], '缺 tool_call_id'
+                    assert "name" in m
+                    # 不该被塞进 "[bash result]" 这样的包装
+                    assert not m["content"].startswith("[")
+
+                # AI 的 tool_calls 也必须还在
+                with_calls = [c for c in ctx if c.get("tool_calls")]
+                assert with_calls, 'AI 的 tool_calls 丢了'
+                call = with_calls[0]["tool_calls"][0]
+                assert call["type"] == "function"
+                assert call["function"]["name"]
+                # arguments 必须是 JSON 字符串, 与 OpenAI wire format 一致
+                import json as _j
+
+                assert isinstance(call["function"]["arguments"], str)
+                _j.loads(call["function"]["arguments"])  # 可解析
+            finally:
+                svc.close()
+
+    def test_message_count_matches_main_history(self):
+        """条数必须与主历史一致 —— 少一条就说明有消息被改写或丢弃。
+
+        这是一个便宜的整体不变量: 压平、过滤、"跳过空气泡"之类的改动
+        都会让条数对不上, 而条数一变前缀必然分叉。
+        """
+        import pathlib as _p
+        import tempfile
+
+        from anvil.api import ApiService
+        from anvil.store.db import SessionStore
+
+        with tempfile.TemporaryDirectory() as d:
+            store = SessionStore.open(_p.Path(d) / "s.db")
+            svc = ApiService(store=store, cwd=d)
+            try:
+                tid = "test-main-3"
+                arun(_seed_with_tool(store, tid))
+
+                raw = arun(svc.messages.raw_history(tid))
+                ctx = arun(svc.messages._btw_context(tid))
+                # 唯一允许的删减是 SystemMessage
+                system = [m for m in raw if type(m).__name__ == "SystemMessage"]
+                assert len(ctx) == len(raw) - len(system), (
+                    f"主历史 {len(raw)} 条, btw {len(ctx)} 条, "
+                    f"system {len(system)} 条"
+                )
             finally:
                 svc.close()
 
@@ -747,8 +836,16 @@ async def _seed_main(store, thread_id, human, ai):
 
 
 async def _seed_with_tool(store, thread_id):
-    """带一条工具调用和结果的线程。"""
+    """带一条工具调用和结果的线程。
+
+    ``_btw_context`` 走 ``_raw_unchecked`` 不查会话表, 但 ``raw_history``
+    要查。种子函数统一把会话记录也建上, 让两种取法都能用 —— 测试需要
+    对比两者的条数。
+    """
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    if store.get(thread_id) is None:
+        store.create(thread_id=thread_id, title="seed", cwd=".", workspace_id="")
 
     saver = await store.async_checkpointer()
     await saver.aput(

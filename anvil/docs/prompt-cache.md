@@ -598,3 +598,59 @@ conversation are no longer active.
 - `test_reminder_does_not_change_api_tools` —— 两种模式 API 工具相同
 - `test_with_reminder_does_not_touch_system_message` —— 只追加，不改 system
 - `test_reminder_length_is_small` —— 提示要短（< 700 字符），它是每轮增量
+
+## 旁路问答 (``/btw``) 的缓存前缀
+
+btw 的 agent 一个工具都没有 (``allowed_tools = ()``)，与主会话的
+``tools`` 数组不同。直觉上"给 btw 补一套相同的 tools 以提高命中率"
+是错的 —— 实测反而最差。
+
+### 测量
+
+真实会话(32 条消息, 8 次工具调用), 主会话缓存已建立:
+
+| 做法 | prompt | cached | 命中率 |
+|---|---|---|---|
+| 无 tools + 压平形状(旧实现) | 3324 | 3072 | 92% |
+| **有 tools + 压平形状** | 3951 | 768 | **19%** |
+| 无 tools + 原始消息对象 | 4057 | 3840 | **95%** |
+| 有 tools + 原始消息对象 | 4698 | 4480 | 95% |
+
+第二行是关键：``tools`` 相同、``messages`` 不同，前缀在 ``tools`` 段
+命中一部分，``messages`` 段立刻分叉，**比完全不带 tools 更差**。
+
+### 结论
+
+按重要性排序:
+
+1. **``messages`` 的形状比 ``tools`` 是否存在重要得多。** 只要
+   ``messages`` 逐字节一致，无论带不带 tools 都能 95%。
+2. **不要为了"看起来更干净"改写消息。** 把 ``AIMessage(tool_calls)``
+   + ``ToolMessage`` 压平成 ``user: "[read result] ..."`` 会从那条起
+   打断整条前缀。
+3. **不要给 btw 补 tools。** 效果相同(95% vs 95%)，但会让 btw 看到
+   它会尝试调用的工具，而 guard 会全部拒绝，白烧一次往返。
+
+### 实现约定
+
+``MessageService._btw_context()`` 必须**原样保留**:
+
+- ``AIMessage.tool_calls`` → ``{"role": "assistant", "tool_calls": [...]}``
+  - ``function.arguments`` 是 **JSON 字符串**（OpenAI wire format），
+    不能是 dict
+- ``ToolMessage`` → ``{"role": "tool", "content": ..., "tool_call_id": ...}``
+  - ``tool_call_id`` 是必填的，丢了 provider 会拒绝整条消息
+
+唯一允许丢弃的是 ``SystemMessage``：btw 有自己的 system prompt，两份
+身份说明会冲突。system 只在开头，丢掉它不影响后续前缀（实测 95%）。
+
+### 回归测试
+
+``tests/test_anvil_btw.py``:
+
+- ``test_tool_calls_are_preserved_not_flattened`` —— 断言 ``tool_calls``
+  和 ``tool_call_id`` 还在，且没有被压平成 ``[xxx result]``
+- ``test_tool_results_keep_their_wire_shape`` —— 断言 ``arguments`` 是
+  可解析的 JSON 字符串
+- ``test_message_count_matches_main_history`` —— 条数差正好等于 system
+  消息数。这是个便宜的整体不变量：任何压平/过滤都会让条数对不上。

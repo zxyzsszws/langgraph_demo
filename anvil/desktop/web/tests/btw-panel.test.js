@@ -59,6 +59,48 @@ function sendBtn() {
   return q('.btw-send')
 }
 
+/**
+ * 读组件自己的样式。
+ *
+ * `.btw-*` 的规则在 BtwPanel.vue 的 <style scoped> 里, 不在 main.css。
+ *
+ * jsdom 没有布局引擎, 也不加载样式表 —— 颜色、对齐这类东西量不了计算
+ * 值, 只能断言"哪条规则存在"。这是结构性不变量测试，不是样式快照:
+ * 只查关键的几个属性和值。
+ */
+async function readPanelStyle() {
+  const fs = await import('node:fs/promises')
+  const url = await import('node:url')
+  const path = await import('node:path')
+  const here = path.dirname(url.fileURLToPath(import.meta.url))
+  return fs.readFile(
+    path.join(here, '..', 'src', 'components', 'BtwPanel.vue'),
+    'utf8'
+  )
+}
+
+/**
+ * 取出某个选择器对应的声明块。
+ *
+ * 只找选择器**行**上以它结尾的规则（如 ``.btw-send {``），避免
+ * ``.btw-send + .btw-send`` 之类误匹配。找不到返回 null，让调用方
+ * 的 ``toBeTruthy()`` 报错。
+ */
+function cssBlock(css, selector) {
+  const lines = css.split(String.fromCharCode(10))
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i].trim()
+    if (!ln.startsWith(selector + ' {') && ln !== selector + ' {') continue
+    const out = []
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].trim() === '}') break
+      out.push(lines[j])
+    }
+    return out.join(String.fromCharCode(10))
+  }
+  return null
+}
+
 beforeEach(() => {
   document.body.innerHTML = ''
 })
@@ -140,7 +182,9 @@ describe('消息显示', () => {
       ],
     })
     const bubbles = [...document.querySelectorAll('.btw-bubble')]
-    expect(bubbles.map((b) => b.textContent)).toEqual(['Q1', 'A1', 'Q2'])
+    // assistant 气泡走 Markdown 渲染(与主聊天区一致), marked 会在块级
+    // 元素后补一个换行。断言内容和顺序不变, 只容忍这个结构性空白。
+    expect(bubbles.map((b) => b.textContent.trim())).toEqual(['Q1', 'A1', 'Q2'])
   })
 
   it('笔记显示在消息之后', async () => {
@@ -148,6 +192,84 @@ describe('消息显示', () => {
     const note = q('.btw-note')
     expect(note.textContent).toContain('出错了')
     expect(note.classList.contains('error')).toBe(true)
+  })
+})
+
+describe('渲染方式', () => {
+  it('assistant 回答走 Markdown 渲染', async () => {
+    // 旁路问答里同样会用到代码块、列表、表格。纯文本插值只能看到
+    // 一堆 `**` 和 `-`。与主聊天区保持同一种渲染方式。
+    await mountPanel({
+      messages: [
+        { id: '1', role: 'assistant', content: '**bold** text' },
+      ],
+    })
+    const bubble = q('.btw-bubble')
+    expect(bubble.innerHTML).toContain('<strong>')
+    expect(bubble.textContent).not.toContain('**')
+  })
+
+  it('assistant 气泡带 .md 类', async () => {
+    await mountPanel({
+      messages: [{ id: '1', role: 'assistant', content: 'hello' }],
+    })
+    expect(q('.btw-bubble').classList.contains('md')).toBe(true)
+  })
+
+  it('用户输入**不**走 Markdown', async () => {
+    // 用户会写 `ls -la`、`a * b = c`。当 Markdown 渲染会变成代码块
+    // 或斜体, 看上去像自己写错了。主聊天区也是这个规则。
+    await mountPanel({
+      messages: [{ id: '1', role: 'user', content: '**keep this literal**' }],
+    })
+    const bubble = q('.btw-bubble')
+    expect(bubble.textContent).toBe('**keep this literal**')
+    expect(bubble.querySelector('strong')).toBeNull()
+  })
+
+  it('用户气泡文字颜色与背景分开声明', async () => {
+    // 曾经只设了背景(var(--el-color-primary-light-9)), 指望文字继承
+    // var(--text); 但实际继承到的是 var(--on-accent) —— 深色主题下
+    // 对比度只有 1.12, 几乎看不见。两个属性都必须显式写。
+    //
+    // jsdom 不加载样式表, 量不了颜色。这里断言的是**规则存在**:
+    // 用户气泡的样式块里同时出现 background 和 color。
+    const css = await readPanelStyle()
+    const block = cssBlock(css, '.btw-msg.user .btw-bubble')
+    expect(block).toBeTruthy()
+    expect(block).toMatch(/background:/)
+    expect(block).toMatch(/color:\s*var\(--text\)/)
+  })
+
+  it('输入区用 grid, 不用 flex', async () => {
+    // flex + stretch 看起来够用, 但 el-input 的包装层自带高度、
+    // 按钮也自带 margin, 两者算出的大小不一致 —— 实测顶端对齐了、
+    // 底部还差 14px。grid 的隐式行会把两个格子拉到同一高度,
+    // 不依赖任何一边的声明。
+    const css = await readPanelStyle()
+    const block = cssBlock(css, '.btw-foot')
+    expect(block).toBeTruthy()
+    expect(block).toMatch(/display:\s*grid/)
+    expect(block).toMatch(/align-items:\s*stretch/)
+    expect(block).not.toMatch(/align-items:\s*flex-end/)
+    expect(block).not.toMatch(/display:\s*flex/)
+  })
+
+  it('发送按钮被 grid 拉到与输入框同高', async () => {
+    const css = await readPanelStyle()
+    const block = cssBlock(css, '.btw-send')
+    expect(block).toBeTruthy()
+    // 不再用写死的 min-height 做对齐, 靠 grid 的 align-items: stretch
+    expect(block).not.toMatch(/min-height/)
+
+    // 关键声明在合并块里 (`.btw-send, .btw-send :deep(> span), ...`):
+    //   1. height: 100% —— 外层 div 跟格子同高。el-button 内部的 <button>
+    //      自带 height, 光靠父级 stretch 传不下去, 实测只有 32px。
+    //   2. margin: 0 —— Element 给相邻按钮加的 margin 会把它压矮。
+    const merged = css.match(/\.btw-send[^{]*\{[^}]*\}/s)
+    expect(merged).toBeTruthy()
+    expect(merged[0]).toMatch(/height:\s*100%/)
+    expect(merged[0]).toMatch(/margin:\s*0/)
   })
 })
 

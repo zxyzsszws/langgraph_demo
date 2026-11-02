@@ -37,6 +37,8 @@
 
 from __future__ import annotations
 
+import json
+
 import asyncio
 import time
 from collections.abc import AsyncIterator
@@ -825,14 +827,49 @@ class MessageService:
             ``[{"role": ..., "content": ...}, ...]``, 与 ``messages`` 入参
             同构。主会话为空时返回空列表。
 
-        为什么转成 dict 而不是直接塞 LangChain 消息对象: 混用两种形状时
-        序列化行为依赖版本。统一成 dict, 由 LangGraph 自己还原成消息 ——
-        与 :meth:`send` 里构造 ``new_messages`` 的做法一致。
+        **形状必须与主会话逐字节一致**, 否则 prompt cache 全线失效
+        -----------------------------------------------------------
 
-        **不裁掉工具消息**。主历史里可能有一大串 ``tool_calls`` /
-        ``ToolMessage``, 而 btw 的 agent 没有工具。保留它们是为了让模型
-        看到"主对话里查过什么", 这与"它不能自己调工具"不矛盾 —— 前者是
-        历史记录, 后者是当前能力。裁掉反而会让主对话的来龙去脉断掉。
+        provider 的缓存前缀顺序是 ``tools → system → messages``, 按 token
+        序列逐块匹配。这里只要改动任何一条消息的角色、内容或顺序, 从改动
+        那一条起后面全部对不上, 命中率会断崖式下跌。
+
+        曾经的做法是把工具交互"压平"成纯对话::
+
+            AIMessage(tool_calls=['read'])   ->  (丢弃, content 为空)
+            ToolMessage('   1	---
+  ...') ->  user: "[read result]
+   1	---..."
+
+        看起来更干净, 而且不用让 btw 理解 tool_calls。实测代价是灾难性的:
+        真实会话(32 条, 8 次工具调用)下 btw 首轮 cached_tokens 从 3840
+        掉到 768 —— **19%**, 而且更糟: 如果同时给 btw 传了相同的 tools,
+        前缀在 tools 段命中一部分, messages 段立刻分叉, 反而比完全不带
+        tools 更差。
+
+        现在的做法是**原样保留** ``AIMessage.tool_calls`` 与 ``ToolMessage``。
+        btw 的 agent 没有工具, 但它看到"主对话里调用过什么、返回了什么"
+        完全是合理的 —— 那是历史记录, 不是当前能力。真正阻止它调工具的是
+        guard(``allowed_tools = ()``), 与上下文形状无关。
+
+        实测(真实会话, 主会话缓存已建立):
+
+        ========================================  =========
+        做法                                       命中率
+        ========================================  =========
+        无 tools + 压平形状(旧)                       92%
+        有 tools + 压平形状                          19%
+        无 tools + 原始消息对象(新)                   95%
+        有 tools + 原始消息对象                       95%
+        ========================================  =========
+
+        保留"无 tools"而不是给 btw 补一套相同的 tools: 后者虽然也是 95%,
+        但让 btw 的请求带上它会尝试调用的工具, 而它实际一个都不能用 ——
+        guard 会拒绝, 白烧一次往返。既然效果相同, 就别制造这个诱惑。
+
+        唯一被丢掉的是 ``SystemMessage``: btw 有自己的 system prompt, 两份
+        身份说明混在一起会互相冲突。system 消息只出现在开头, 丢掉它不影响
+        后续前缀的连续性(实测 95%)。
         """
         try:
             raw = await self._raw_unchecked(thread_id)
@@ -842,28 +879,59 @@ class MessageService:
         out: list[dict] = []
         for m in raw:
             kind = type(m).__name__
-            if kind == "HumanMessage":
-                role = "user"
-            elif kind == "AIMessage":
-                role = "assistant"
-            elif kind == "SystemMessage":
-                # 主会话的 system 消息不进 btw —— btw 有自己的 system prompt,
-                # 混进来会出现两份身份说明。
-                continue
-            elif kind == "ToolMessage":
-                # 工具结果折成 user 消息并标注来源, 否则模型会以为那是
-                # 用户说的话。
-                role = "user"
-                name = getattr(m, "name", "") or "tool"
-                text = _content_to_text(m.content)
-                out.append({"role": role, "content": f"[{name} result]{chr(10)}{text}"})
-                continue
-            else:
+
+            if kind == "SystemMessage":
+                # 见上: btw 有自己的身份说明
                 continue
 
-            text = _content_to_text(m.content)
-            if text.strip():
-                out.append({"role": role, "content": text})
+            if kind == "HumanMessage":
+                text = _content_to_text(m.content)
+                if text.strip():
+                    out.append({"role": "user", "content": text})
+                continue
+
+            if kind == "ToolMessage":
+                # 原样保留工具结果。``tool_call_id`` 是必填的 —— 丢掉它
+                # provider 会拒绝这条消息, 而且前缀形状也就变了。
+                entry = {
+                    "role": "tool",
+                    "content": _content_to_text(m.content),
+                    "tool_call_id": getattr(m, "tool_call_id", "") or "",
+                }
+                name = getattr(m, "name", "") or ""
+                if name:
+                    entry["name"] = name
+                out.append(entry)
+                continue
+
+            if kind == "AIMessage":
+                text = _content_to_text(m.content)
+                calls = getattr(m, "tool_calls", None) or []
+                if not calls and not text.strip():
+                    # 彻底的空气泡, 没有信息量
+                    continue
+
+                entry = {"role": "assistant", "content": text}
+                if calls:
+                    # 形状照着 OpenAI wire format: ``function.arguments``
+                    # 是 JSON **字符串**。LangChain 的 tool_calls 里
+                    # arguments 已经是 dict, 这里转回去, 让 provider 收到
+                    # 的前缀与主会话保持一致。
+                    entry["tool_calls"] = [
+                        {
+                            "id": c.get("id", ""),
+                            "type": "function",
+                            "function": {
+                                "name": c.get("name", ""),
+                                "arguments": json.dumps(c.get("args") or {}, ensure_ascii=False),
+                            },
+                        }
+                        for c in calls
+                    ]
+                out.append(entry)
+                continue
+
+            # 未知类型直接跳过, 不让它污染前缀
 
         return out
 

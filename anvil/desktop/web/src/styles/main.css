@@ -1240,7 +1240,10 @@
   color: var(--on-accent);
   font-size: 13px;
   font-weight: 600;
-  height: 36px;
+  /*
+   * 不写 height。高度由 .btw-foot 的 grid + align-items: stretch
+   * 决定，跟随输入框。写死 36px 会让它比两行的输入框矮一半。
+   */
 }
 .btw-send:disabled { opacity: 0.4; cursor: default; }
 .btw-send.stop {

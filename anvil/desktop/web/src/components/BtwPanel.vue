@@ -52,10 +52,23 @@
 
         <template v-for="m in messages" :key="m.id">
           <div v-if="m.role === 'user'" class="btw-msg user">
+            <!--
+              用户输入**不**走 Markdown。用户写什么就显示什么 —— 他会写
+              `ls -la`、`a * b = c` 这类东西，当 Markdown 渲染会变成代码块
+              或斜体，看着像自己写错了。主聊天区也是这个规则。
+            -->
             <div class="btw-bubble">{{ m.content }}</div>
           </div>
           <div v-else class="btw-msg">
-            <div class="btw-bubble" :class="{ streaming: m.streaming }">{{ m.content }}</div>
+            <!--
+              模型回答走 Markdown。与主聊天区一致：代码块、列表、表格
+              在旁路问答里同样会用到，不渲染就只是一堆标记符号。
+            -->
+            <div
+              class="btw-bubble md"
+              :class="{ streaming: m.streaming }"
+              v-html="renderText(m.content)"
+            />
           </div>
         </template>
 
@@ -101,7 +114,7 @@
 
 <script setup>
 import { nextTick, ref, watch } from 'vue'
-import { shouldStick } from '../lib/markdown'
+import { renderText, shouldStick } from '../lib/markdown'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -275,11 +288,23 @@ function onKey(e) {
   word-break: break-word;
 }
 
-/* 用户气泡右对齐用 row-reverse 而不是 margin-left:auto —— 后者在
-   多行文本下会让宽度计算变得别扭 */
+/* 用户气泡。
+ *
+ * 曾经写的是 `background: var(--el-color-primary-light-9)`，指望文字用
+ * 默认的 var(--text)。但实际渲染出来的文字颜色是 var(--on-accent)
+ * （深色主题下 #0b1220），与淡蓝色底的对比度只有 **1.12** —— 几乎
+ * 看不见。用户只能看到一片铁青的方块。
+ *
+ * 现在两件都写死：背景用 --user-bubble（主题里定义好的一层淡蓝），
+ * 文字显式用 --text，不依赖任何继承。
+ *
+ * 边框用 --accent 而不是纯色，是因为气泡在深色主题下需要一道亮边
+ * 才能和面板分开。
+ */
 .btw-msg.user .btw-bubble {
-  background: var(--el-color-primary-light-9);
-  border-color: var(--accent);
+  background: var(--user-bubble);
+  color: var(--text);
+  border-color: var(--user-bubble-border);
 }
 
 .btw-bubble.streaming::after {
@@ -308,20 +333,59 @@ function onKey(e) {
   border-left-color: var(--err);
 }
 
+/*
+ * 输入区用 grid 而不是 flex。
+ *
+ * flex + align-items: stretch 看起来够用，但 el-input 的包装层自带
+ * 高度、按钮也自带 margin，两者算出的大小不一致 —— 实测顶端对齐了、
+ * 底部还差 14px。
+ *
+ * grid 的隐式行会把两个格子拉到同一高度，不依赖任何一边的声明。
+ */
 .btw-foot {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   gap: 8px;
-  align-items: flex-end;
+  align-items: stretch;
   padding: 12px 14px;
   border-top: 1px solid var(--border);
   flex: 0 0 auto;
 }
 
 .btw-input {
-  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * textarea 撑满整个格子的高度。行高写死，避免不同字号下的抖动。
+ */
+.btw-input :deep(.el-textarea__inner) {
+  height: 100%;
+  min-height: 56px;
+  resize: none;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/*
+ * 按钮必须显式撑满格子高度。
+ *
+ * grid 的 align-items: stretch 期望子项自己没写高度；但 el-button 的
+ * 内部 <button> 带了自己的 height，外层 .btw-send 是个 div 包着它，
+ * 光靠 stretch 传不下去。写 height: 100% 让外层跟格子同高，再让里层
+ * 的 button 也撑满。
+ *
+ * margin: 0 是因为 Element 会给相邻按钮加 margin-left，那会把它压矮。
+ */
+.btw-send,
+.btw-send :deep(> span),
+.btw-foot :deep(.btw-send) {
+  height: 100%;
+  margin: 0;
 }
 
 .btw-send {
-  flex: 0 0 auto;
+  min-width: 64px;
 }
 </style>
