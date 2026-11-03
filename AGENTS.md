@@ -13,6 +13,7 @@ Two **independent** subprojects sharing one `.venv/`:
   - `context/` -- system prompt concerns (prompt / AGENTS.md / skills)
   - `store/` -- session and checkpoint storage (SQLite)
   - `agents/` `middleware/` `tools/` `commands/` -- agent core
+  - `search/` -- web search providers, retriever, page fetch
   - `api/` -- business service layer (no web framework dependency)
   - `server/` -- HTTP/SSE protocol layer (FastAPI)
   - `cli/` -- command-line entry points
@@ -31,7 +32,7 @@ be relocated as a whole.
 
 ## Common commands
 
-1. Run anvil tests: `pytest tests/ -q` (287 tests)
+1. Run anvil tests: `pytest tests/ -q` (686 tests)
 2. Run report tests: `pytest report_agent/tests/ -q` (50 tests)
 3. Run the agent: `python -m anvil "your question"`
 4. Read-only exploration: `python -m anvil --plan "your question"`
@@ -63,3 +64,7 @@ to be silently skipped during collection.
 - Everything that reaches the model -- tool descriptions, tool result text,
   guard rejections, mode reminders -- is written in English. Keep it that way:
   mixed-language context degrades instruction following.
+- Search hits without a URL are dropped: a result with no source cannot be
+  cited. The `web_search` / `fetch_url` tools are bound in `api_tools` for
+  every agent (never trimmed); permission lives in the guard only. See
+  `anvil/docs/search.md`.

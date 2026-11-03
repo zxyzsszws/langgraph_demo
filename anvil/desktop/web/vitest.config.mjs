@@ -83,6 +83,12 @@ export default defineConfig({
     globals: true,
 
     /*
+     * 过滤 Element Plus `el-select` 在 jsdom 下的递归更新伪影。
+     * 详见 `tests/setup.js` 里的说明。
+     */
+    setupFiles: ['./tests/setup.js'],
+
+    /*
      * 单个用例 10s，比 Vitest 默认的 5s 宽。
      *
      * 有几个用例会完整挂载整个 `App`（包含全部 Element Plus 组件、

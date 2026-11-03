@@ -9,6 +9,7 @@ langgraph-demo/
 │   ├── context/     system prompt（含 AGENTS.md、skills 占位）
 │   ├── store/       会话存储（SQLite）
 │   ├── agents/ middleware/ tools/ commands/
+│   ├── search/      联网搜索（多源降级 + 网页抓取）
 │   ├── api/         业务服务层（无 web 框架依赖）
 │   ├── server/      HTTP/SSE 层（FastAPI 后端）
 │   ├── cli/         命令行入口
@@ -34,6 +35,7 @@ python -m anvil --sessions              # 会话列表
 - **三层工具分离**：prompt / API 绑定恒定，权限只在护栏收窄 —— 保证 prompt cache 命中
 - **会话持久化**：`~/.anvil/sessions.db`（SQLite + WAL）
 - **斜杠命令**：`/init`、`/plan`、`/build`、`/sessions` 等
+- **联网能力**：`web_search` 检索（保留来源 URL）/ `fetch_url` 读正文
 
 设计文档见 [anvil/docs/](anvil/docs/)，索引在 [anvil/docs/README.md](anvil/docs/README.md)。
 

@@ -19,8 +19,9 @@ from typing import Any
 
 import pytest
 
-from anvil.api import ApiService, ErrorKind
-from anvil.api.errors import ApiError
+from anvil.api import ApiService
+from anvil.api.errors import ApiError, ErrorKind
+from anvil.tools import ALL_TOOL_NAMES
 from anvil.api.models import EventType, MessageRole, MessageType
 from anvil.store import SessionStore
 
@@ -150,7 +151,8 @@ def test_stats_counts(svc, ws):
 def test_tools_listed(svc):
     tools = svc.tools()
     names = [t.name for t in tools]
-    assert names == ["read", "edit", "write", "bash"]
+    # 与 ALL_TOOL_NAMES 一致 —— 加工具时这里不用改
+    assert names == list(ALL_TOOL_NAMES)
     read = next(t for t in tools if t.name == "read")
     assert "path" in read.args
     assert read.args["path"]["required"] is True

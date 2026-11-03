@@ -105,6 +105,29 @@ class Settings(BaseSettings):
     max_retries: int = 2
     """模型调用失败时的重试次数。"""
 
+    # ---- 联网搜索
+    #
+    #: 搜索的开关。关掉后 ``web_search`` 工具直接返回「已禁用」,
+    #: 而不是去打网络然后失败 —— 用户显式关掉搜索时, 每次都去试一遍
+    #: 再报错只会浪费往返。
+    search_enabled: bool = True
+
+    #: 一次搜索返回多少条结果。
+    search_max_results: int = 6
+
+    #: 单个源的超时 (秒)。
+    search_timeout: int = 25
+
+    #: 整个检索的时间预算 (秒) —— 降级链跑完一整轮的最长时间。
+    #:
+    #: 为什么需要它: 降级链有 8 个源, 每个都可能卡满超时。
+    #: 没有总预算的话, 一次失败的搜索要等 8×timeout 秒 —— 而 agent
+    #: 的单轮延迟预算往往比这还短。
+    search_deadline: int = 25
+
+    #: 搜索源的降级顺序 (空 = 用内置默认)。
+    search_sources: list[str] = Field(default_factory=list)
+
     # ---- 依赖注入 (测试可覆盖)
     llm_factory: Callable[[Settings, str], BaseChatModel] | None = None
 
@@ -144,6 +167,25 @@ class Settings(BaseSettings):
             if key not in cfg or attr in self.model_fields_set:
                 continue
             setattr(self, attr, cfg[key])
+
+        # 搜索配置 (``search`` 段) —— 独立于 ``model`` 段
+        try:
+            from .userconfig import search_config
+
+            scfg = search_config(data)
+        except Exception:  # noqa: BLE001 - 配置坏了不该让 agent 起不来
+            scfg = {}
+        search_mapping = {
+            "search_enabled": "enabled",
+            "search_max_results": "maxResults",
+            "search_timeout": "timeout",
+            "search_deadline": "deadline",
+            "search_sources": "sources",
+        }
+        for attr, key in search_mapping.items():
+            if key not in scfg or attr in self.model_fields_set:
+                continue
+            setattr(self, attr, scfg[key])
         return self
 
     @property

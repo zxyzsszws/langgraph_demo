@@ -113,6 +113,21 @@ TOOL_PROMPTS: dict[str, ToolPrompt] = {
             "Quote paths containing spaces or backslashes, e.g. \"C:/Program Files/x\"",
         ),
     ),
+    "web_search": ToolPrompt(
+        snippet="Search the web and get titles, URLs and snippets",
+        guidelines=(
+            "Use web_search for facts you do not know or that may have changed",
+            "Search with short keyword phrases, not full questions",
+            "Every result carries a source URL — cite it when you use the information",
+        ),
+    ),
+    "fetch_url": ToolPrompt(
+        snippet="Fetch a web page and get its readable text",
+        guidelines=(
+            "Use fetch_url to read a specific page after web_search found it",
+            "Prefer the snippet unless you need the page's actual details",
+        ),
+    ),
 }
 
 
@@ -144,7 +159,14 @@ BASE_GUIDELINES = (
 #: system prompt 逐字节不变, prompt cache 前缀不会级联失效。
 #:
 #: 顺序也必须固定: 顺序变了等于内容变了, 同样会毁掉缓存。
-STABLE_TOOL_ORDER: tuple[str, ...] = ("read", "edit", "write", "bash")
+STABLE_TOOL_ORDER: tuple[str, ...] = (
+    "read",
+    "edit",
+    "write",
+    "bash",
+    "web_search",
+    "fetch_url",
+)
 
 
 # ---------------------------------------------------------------- 构造

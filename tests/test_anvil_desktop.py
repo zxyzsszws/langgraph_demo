@@ -12,6 +12,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from anvil.tools import ALL_TOOL_NAMES
 from anvil.api import ApiService
 from anvil.store import SessionStore
 from anvil.server.app import STATIC_DIR, create_app
@@ -137,7 +138,7 @@ def test_tools(client):
     r = client.get("/api/tools")
     assert r.status_code == 200
     names = [t["name"] for t in r.json()["tools"]]
-    assert names == ["read", "edit", "write", "bash"]
+    assert names == list(ALL_TOOL_NAMES)
 
 
 def test_modes(client):

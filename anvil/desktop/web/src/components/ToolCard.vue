@@ -76,6 +76,9 @@ const argsText = computed(() => {
     return args.command
   }
   if (['read', 'write', 'edit'].includes(name) && args.path) return args.path
+  // 搜索类工具只显示检索式 —— num_results 是默认值, 每天都看一遍没意义
+  if (name === 'web_search' && args.query) return args.query
+  if (name === 'fetch_url' && args.url) return args.url
   return Object.entries(args)
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(' ')

@@ -12,8 +12,9 @@ anvil/                        编码 agent
 ├── agents/                   agent 形态（build / plan）
 ├── compact/                  会话压缩（预算 / 模板 / 切分 / 服务）
 ├── middleware/               观测 / 护栏 / 上下文 / 模式提示
-├── tools/                    read / edit / write / bash
+├── tools/                    read / edit / write / bash / web
 ├── commands/                 斜杠命令
+├── search/                   联网搜索与网页抓取
 ├── api/                      业务服务层（无 web 框架依赖）
 ├── server/                   HTTP/SSE 协议层
 ├── cli/                      命令行入口（agent / server）
@@ -32,6 +33,7 @@ anvil/docs/
 ├── compact.md                会话压缩 /compact：预算、模板、注入、撤销
 ├── frontend.md               前端：Vue 3 + Element Plus，壳换库内容不换
 ├── themes.md                 主题：四套配色、变量结构、color-mix 派生
+├── search.md                 联网搜索：URL 保留、多源降级、网页抓取、SSRF
 ├── pi-context-research.md    调研 pi 的 context 注入与斜杠命令
 └── probes/                   实测脚本（产出上述数据）
 ```
@@ -171,6 +173,27 @@ pi coding agent 1.2.0 的 context 注入与斜杠命令实现。
 
 > 早期想过「文件字段一律覆盖」，那样环境变量就失效了。
 > 见文档里的「已推翻」小节。
+
+### [search.md](search.md) — 联网搜索
+
+给 agent 加 `web_search` / `fetch_url` 两个工具。
+
+关键结论：
+
+- **URL 为空的命中一律丢弃** —— 没出处的结果没法引用。早期 `sm` 源解析
+  标题时选错了节点（地址在父级 `<a>` 上），两层过滤叠在一起导致一次都
+  返回不了可用结果
+- **降级链是串行的** —— 搜索引擎按 IP 限流，并发会让所有源同时被封
+- **相关性判定看最相关的那一条**，不是整页平均 —— 检索式长，整页命中
+  1/3 的词会把真结果误杀
+- **JS 重定向的壳页必须跟过去** —— 文档站常用 `<script>location.href`，
+  不跟就只拿到一句 `Redirecting...`
+- **抓取要挡 SSRF** —— 检查的是解析后的真实 IP，不只是域名
+- 加工具**没破坏缓存不变式**：6 个工具的全部 63 个子集，system prompt
+  逐字节一致
+
+> 踩过的坑都在文档里：漏了「反爬」「验证码」两个限流 marker，导致被限流
+> 的源进不了冷却表；跳转壳的正则不匹配尾部的省略号。
 
 ## 实测脚本
 

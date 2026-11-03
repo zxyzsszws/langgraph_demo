@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from anvil.tools import ALL_TOOL_NAMES
 from anvil.api.context import count_tokens
 from anvil.store import SessionStore
 from anvil.api import ApiService
@@ -108,7 +109,7 @@ def test_context_debug_returns_sections(client, tid):
 
 def test_context_debug_returns_tool_order(client, tid):
     d = client.get(f"/api/sessions/{tid}/context", params={"debug": "1"}).json()
-    assert d["tools"] == ["read", "edit", "write", "bash"]
+    assert d["tools"] == list(ALL_TOOL_NAMES)
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE"])

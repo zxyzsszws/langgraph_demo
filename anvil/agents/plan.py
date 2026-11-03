@@ -10,6 +10,7 @@
     写计划目录       ✅       ✅（仅 ~/.anvil/plan）
     改其它文件       ✅       ❌
     执行 bash       ✅       ❌
+    联网搜索/抓取     ✅       ✅（只读，不动项目）
 
 三层机制
 --------
@@ -80,9 +81,14 @@ class PlanAgent(BaseAgent):
     profile_name = "plan"
     description = "计划模式, 只读项目, 只能把计划写到指定目录"
 
-    #: 允许 read/edit/write，**不含 bash** ——
+    #: 允许 read/edit/write 与联网工具，**不含 bash** ——
     #: bash 能绕过目录限制（`echo > /etc/x`）。
-    allowed_tools = ("read", "edit", "write")
+    #:
+    #: 联网工具（web_search / fetch_url）**是允许的** —— 做计划经常需要
+    #: 查外部资料（库的当前版本、某个 API 的现状），而这两个工具是
+    #: 只读的：既不改本地文件，也不执行命令，不破坏「plan 不动项目」
+    #: 的语义。
+    allowed_tools = ("read", "edit", "write", "web_search", "fetch_url")
 
     def __init__(
         self,

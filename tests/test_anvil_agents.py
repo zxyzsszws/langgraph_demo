@@ -25,7 +25,13 @@ from anvil.tools import ALL_TOOL_NAMES, READ_ONLY_TOOLS, TOOLS
 
 # ---------------------------------------------------------------- 工具集
 def test_build_agent_has_all_tools():
-    assert BuildAgent().tool_names == ["read", "edit", "write", "bash"]
+    """build 的权限 = 全部工具。
+
+    这里断言的是**集合相等**而不是某个具体列表 —— 加新工具时
+    (比如 web_search / fetch_url) 这个测试不该需要改。
+    """
+    assert set(BuildAgent().tool_names) == set(ALL_TOOL_NAMES)
+    assert BuildAgent().tool_names == list(ALL_TOOL_NAMES)
 
 
 def test_plan_agent_has_read_edit_write():
@@ -33,8 +39,15 @@ def test_plan_agent_has_read_edit_write():
 
     旧实现是 ``("read",)``, 结果模型给出计划后无法落盘。
     现在保留 edit/write, 由 writable_dirs 收窄到计划目录。
+
+    联网工具也在允许列表里 —— 它们是只读的, 不破坏「plan 不动项目」。
+    断言用集合, 加新工具时不必改这里。
     """
-    assert PlanAgent().tool_names == ["read", "edit", "write"]
+    names = set(PlanAgent().tool_names)
+    assert {"read", "edit", "write"} <= names
+    assert {"web_search", "fetch_url"} <= names
+    # 但没有 bash ── bash 能绕过目录限制
+    assert "bash" not in names
 
 
 def test_read_only_tools_excludes_bash():
@@ -84,8 +97,8 @@ def test_profile_describes_tools():
     profile = BuildAgent().profile
     assert isinstance(profile, AgentProfile)
     assert profile.name == "build"
-    assert profile.api_tools == ("read", "edit", "write", "bash")
-    assert profile.allowed_tools == ("read", "edit", "write", "bash")
+    assert profile.api_tools == ALL_TOOL_NAMES
+    assert profile.allowed_tools == ALL_TOOL_NAMES
     assert profile.writable_dirs == ()
 
 
@@ -93,7 +106,10 @@ def test_plan_profile_has_narrow_permission():
     """plan 的权限窄, 但 API 工具声明必须与 build 完全相同 (缓存)。"""
     profile = PlanAgent(plan_dir="~/.anvil/plan").profile
     # 没有 bash ── bash 能绕过目录限制
-    assert profile.allowed_tools == ("read", "edit", "write")
+    assert "bash" not in profile.allowed_tools
+    # 有文件工具和联网工具
+    assert {"read", "edit", "write"} <= set(profile.allowed_tools)
+    assert {"web_search", "fetch_url"} <= set(profile.allowed_tools)
     # 写权限被收窄到计划目录
     assert len(profile.writable_dirs) == 1
     assert "plan" in profile.writable_dirs[0]
@@ -108,7 +124,7 @@ def test_api_tools_identical_across_agents():
 
     b = [t.name for t in BuildAgent().api_tools]
     p = [t.name for t in PlanAgent().api_tools]
-    assert b == p == ["read", "edit", "write", "bash"]
+    assert b == p == list(ALL_TOOL_NAMES)
 
 
 def test_describe_mentions_tools():
@@ -321,9 +337,16 @@ def test_recursion_limit_default():
 
 
 def test_agents_declare_allowed_tools():
-    """每个 agent 都必须显式声明权限边界。"""
-    assert BuildAgent().allowed_tools == ("read", "edit", "write", "bash")
-    assert PlanAgent().allowed_tools == ("read", "edit", "write")
+    """每个 agent 都必须显式声明权限边界。
+
+    断言「build ⊇ plan」和「plan 没有 bash」这两个不变量, 而不是某个
+    具体列表 —— 加工具时不必改这里。
+    """
+    build = set(BuildAgent().allowed_tools)
+    plan = set(PlanAgent().allowed_tools)
+    assert build == set(ALL_TOOL_NAMES)
+    assert plan <= build
+    assert "bash" not in plan
 
 
 def test_agents_always_use_allowlist():

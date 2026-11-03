@@ -130,6 +130,67 @@ def model_config(data: dict | None = None) -> dict:
     return _model_section(data if data is not None else load_settings())
 
 
+#: ``search`` 段允许的键。
+_SEARCH_KEYS = (
+    "enabled",
+    "maxResults",
+    "timeout",
+    "deadline",
+    "sources",
+)
+
+#: ``search`` 段里必须是数字的键
+_SEARCH_NUMERIC_KEYS = ("maxResults", "timeout", "deadline")
+
+
+def search_config(data: dict | None = None) -> dict:
+    """从配置里取搜索相关设置 (已校验)。
+
+    配置样例::
+
+        {
+          "search": {
+            "enabled": true,
+            "maxResults": 6,
+            "timeout": 25,
+            "deadline": 25,
+            "sources": ["sm", "360-m"]
+          }
+        }
+
+    ``sources`` 是**按优先级排的降级顺序** —— 第一个放在最前。
+    空列表表示「用内置默认顺序」。
+    """
+    src = data if data is not None else load_settings()
+    section = src.get("search")
+    if not isinstance(section, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key in _SEARCH_KEYS:
+        if key not in section:
+            continue
+        value = section[key]
+        if key == "enabled":
+            if isinstance(value, bool):
+                out[key] = value
+            continue
+        if key in _SEARCH_NUMERIC_KEYS:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if value <= 0:
+                continue
+            out[key] = int(value)
+            continue
+        if key == "sources":
+            if not isinstance(value, list):
+                continue
+            names = [s.strip() for s in value if isinstance(s, str) and s.strip()]
+            if names:
+                out[key] = names
+            continue
+    return out
+
+
 def model_list(data: dict | None = None) -> list[dict]:
     """取模型列表。
 
@@ -184,6 +245,13 @@ def write_default_settings(path: Path | None = None, *, overwrite: bool = False)
         "models": [
             {"id": DEFAULT_MODEL, "label": "DeepSeek Flash"},
         ],
+        "search": {
+            "$comment": "联网搜索。sources 是降级顺序, 第一个先试; 留空用内置默认。",
+            "enabled": True,
+            "maxResults": 6,
+            "timeout": 25,
+            "deadline": 25,
+        },
     }
     p.write_text(json.dumps(template, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return p
@@ -194,11 +262,13 @@ def describe(data: dict | None = None) -> dict:
     src = data if data is not None else load_settings()
     p = settings_path()
     model = _model_section(src)
+    search = search_config(src)
     return {
         "path": str(p),
         "exists": p.is_file(),
         "keys": sorted(model),
         "models": len(model_list(src)),
+        "search": search,
     }
 
 

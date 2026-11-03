@@ -36,7 +36,14 @@ ANVIL_CHAT_MODEL=workbuddycn-glm-5.3-flash python -m anvil "..."
   "models": [
     { "id": "workbuddycn-deepseek-v4.1-flash", "label": "DeepSeek Flash" },
     { "id": "workbuddycn-glm-5.3-flash", "label": "GLM Flash" }
-  ]
+  ],
+  "search": {
+    "enabled": true,
+    "maxResults": 6,
+    "timeout": 25,
+    "deadline": 25,
+    "sources": ["sm", "360-m"]
+  }
 }
 ```
 
@@ -49,6 +56,18 @@ ANVIL_CHAT_MODEL=workbuddycn-glm-5.3-flash python -m anvil "..."
 | `default` | `chat_model_name` | `ANVIL_CHAT_MODEL` |
 | `temperature` | `temperature` | `ANVIL_TEMPERATURE` |
 | `timeout` | `request_timeout` | `ANVIL_REQUEST_TIMEOUT` |
+
+`search` 段控制联网搜索（详见 [search.md](search.md)）：
+
+| JSON 键 | Settings 字段 | 环境变量 | 默认 |
+|---|---|---|---|
+| `enabled` | `search_enabled` | `ANVIL_SEARCH_ENABLED` | `true` |
+| `maxResults` | `search_max_results` | `ANVIL_SEARCH_MAX_RESULTS` | `6` |
+| `timeout` | `search_timeout` | `ANVIL_SEARCH_TIMEOUT` | `25` |
+| `deadline` | `search_deadline` | `ANVIL_SEARCH_DEADLINE` | `25` |
+| `sources` | `search_sources` | — | 内置降级顺序 |
+
+`sources` 是**按优先级排的降级顺序**，第一个先试。空列表表示用内置默认。
 
 `models` 段是给 UI 和 `--models` 用的**候选列表**，不参与实际调用 ——
 实际用哪个由 `model.default` 决定。
