@@ -88,7 +88,19 @@ class PlanAgent(BaseAgent):
     #: 查外部资料（库的当前版本、某个 API 的现状），而这两个工具是
     #: 只读的：既不改本地文件，也不执行命令，不破坏「plan 不动项目」
     #: 的语义。
-    allowed_tools = ("read", "edit", "write", "web_search", "fetch_url")
+    #:
+    #: ``subagent`` **是允许的** —— 做计划前的调研是最典型的「可独立
+    #: 派活」场景（多个主题并行查资料）。安全边界在**子代理自己的**
+    #: ``tools`` 白名单上：定义里没写 ``bash`` 的子代理就碰不到 bash，
+    #: 与父 agent 的权限无关。
+    allowed_tools = (
+        "read",
+        "edit",
+        "write",
+        "web_search",
+        "fetch_url",
+        "subagent",
+    )
 
     def __init__(
         self,

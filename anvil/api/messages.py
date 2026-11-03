@@ -523,7 +523,13 @@ class MessageService:
 
                 with agent.tool_scope():
                     stream = graph.astream(
-                        payload, config=config, stream_mode=["updates", "messages"]
+                        payload,
+                        config=config,
+                        stream_mode=["updates", "messages"],
+                        # ``subagent`` 工具通过 ``runtime.context`` 拿到
+                        # 派发服务。这是 LangGraph 的标准通道 ——
+                        # 不需要把服务塞进全局变量, 也不会串到别的会话。
+                        context=self.runner.subagent_context(info.workspace_id),
                     )
                     async for mode, chunk in stream:
                         # ---------------- 增量 token ----------------

@@ -76,6 +76,9 @@ class AgentRunner:
         #: 却看着界面继续转, 那等于没做。
         self._tasks: dict[str, asyncio.Task[None]] = {}
 
+        #: 子代理运行器 (懒创建)。见 :meth:`subagent_runner`。
+        self._subagent_runner: Any = None
+
     # ---------------------------------------------------------------- 实例
     def agent_class(self, mode: str) -> type[BaseAgent]:
         """模式 → agent 类。
@@ -176,6 +179,39 @@ class AgentRunner:
         from ..agents.btw import btw_thread_id
 
         return btw_thread_id(thread_id)
+
+    # ---------------------------------------------------------------- 子代理
+    def subagent_runner(self) -> Any:
+        """子代理运行器 (懒创建)。
+
+        与 agent 实例缓存**分开** —— 子代理没有「按会话缓存」的意义,
+        它是个无状态的派发器, 只带预算和并发闸门。
+
+        共享一个实例的理由: 并发闸门 (``Semaphore``) 必须是**全局**的,
+        否则每个会话各自算并发上限, N 个会话就能跑 N 倍的子代理。
+        """
+        if self._subagent_runner is None:
+            from ..subagents.runner import SubagentRunner
+
+            self._subagent_runner = SubagentRunner(
+                settings=self.settings,
+                cwd=self.cwd,
+                store=self.store,
+            )
+        return self._subagent_runner
+
+    def subagent_context(self, workspace_id: str = "") -> Any:
+        """构造子代理工具需要的运行时上下文。
+
+        传给图的 ``context=`` 参数 —— 工具通过 ``runtime.context`` 拿到它。
+        """
+        from ..tools.subagent import SubagentContext
+
+        return SubagentContext(
+            runner=self.subagent_runner(),
+            cwd=self.cwd_for(workspace_id),
+            depth=0,
+        )
 
     def _checkpoint_cb(self, thread_id: str):
         """给某个会话构造 checkpoint 提供者。

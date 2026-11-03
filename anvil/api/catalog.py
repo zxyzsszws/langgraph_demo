@@ -12,6 +12,73 @@ from ..tools import ALL_TOOLS
 from .models import CommandResultOut, ModeInfo, ToolInfo
 
 
+def _is_injected_param(name: str, schema: Any) -> bool:
+    """Whether a tool parameter is injected by the framework.
+
+    Injected parameters are filled in by LangGraph, not by the model:
+    ``ToolRuntime``-annotated parameters, ``InjectedToolArg``,
+    ``InjectedToolCallId``, ``InjectedState``...
+
+    The check is deliberately conservative: anything we cannot positively
+    identify as a normal parameter is dropped. The cost of a false positive
+    is a missing argument in the tool list; the cost of a false negative is
+    the model inventing a value for a parameter it must not set.
+    """
+    if schema is None:
+        return False
+
+    # --- 1. 用模型真正看到的 schema ---
+    #
+    # ``tool_call_schema`` already excludes injected parameters. If it
+    # lists the name, the parameter is a normal one.
+    call_schema = getattr(schema, "tool_call_schema", None)
+    if call_schema is not None:
+        fields = getattr(call_schema, "model_fields", None)
+        if fields is not None:
+            return name not in fields
+
+    # --- 2. 看标注是不是注入类型 ---
+    fields = getattr(schema, "model_fields", {}) or {}
+    field = fields.get(name)
+    if field is None:
+        return False
+
+    annotation = getattr(field, "annotation", None)
+    if annotation is None:
+        return False
+
+    return _annotation_is_injected(annotation)
+
+
+def _annotation_is_injected(annotation: Any) -> bool:
+    """Whether an annotation is one of the injected-parameter markers."""
+    from typing import get_args, get_origin
+
+    # ``Annotated[ToolRuntime[...], InjectedToolArg]``
+    if get_origin(annotation) is not None:
+        origin = get_origin(annotation)
+        if str(origin) in ("<class 'typing.Annotated'>", "typing.Annotated"):
+            for arg in get_args(annotation):
+                if _annotation_is_injected(arg):
+                    return True
+            return False
+
+    # 直接标注 (无 Annotated 包装)
+    name = getattr(annotation, "__name__", "") or str(annotation)
+    base = str(annotation).split("[", 1)[0]
+    for marker in (
+        "ToolRuntime",
+        "InjectedToolArg",
+        "InjectedToolCallId",
+        "InjectedState",
+        "InjectedStore",
+        "_DirectlyInjectedToolArg",
+    ):
+        if marker in name or marker in base:
+            return True
+    return False
+
+
 def list_tools() -> list[ToolInfo]:
     """所有工具的元信息 (含参数 schema)。
 
@@ -25,8 +92,12 @@ def list_tools() -> list[ToolInfo]:
         required: set[str] = set()
 
         if schema is not None:
+            # 优先用 ``tool_call_schema`` —— 它是**模型真正看到的** schema,
+            # 注入参数已经被剔除。带 ``ToolRuntime`` 标注的工具, 它的
+            # ``args_schema.model_json_schema()`` 会报错, 所以它尤其重要。
+            source = getattr(schema, "tool_call_schema", None) or schema
             try:
-                js = schema.model_json_schema()
+                js = source.model_json_schema()
                 required = set(js.get("required") or [])
                 for name, prop in (js.get("properties") or {}).items():
                     args[name] = {
@@ -48,6 +119,27 @@ def list_tools() -> list[ToolInfo]:
                     "type": getattr(ann, "__name__", str(ann)),
                     "required": f.is_required(),
                 }
+
+        # 去掉**注入参数** —— 它们由框架填, 不该让模型提供。
+        #
+        # 哪些算注入参数: 工具函数里带 ``ToolRuntime`` 标注的参数
+        # (LangGraph 的 ``_DirectlyInjectedToolArg``)。``subagent`` 工具
+        # 就有一个 ``runtime`` 参数。
+        #
+        # 为什么这里必须处理: 带 ``ToolRuntime`` 标注的工具,
+        # ``args_schema.model_json_schema()`` 会**报错** (pydantic 生成
+        # 不了 ``CallableSchema`` 的 JSON Schema), 于是上面那个 except
+        # 分支会掉到 pydantic 字段兜底 —— 而兜底会把 ``runtime`` 也
+        # 列出来。那等于告诉模型「请提供 runtime 参数」, 它会瞎编一个
+        # 传进来, 然后工具拿到的就不是框架注入的那份了。
+        #
+        # ``tool_call_schema`` 是**模型真正看到的** schema (注入参数已
+        # 被剔除), 所以优先用它。
+        args = {
+            name: spec
+            for name, spec in args.items()
+            if not _is_injected_param(name, schema)
+        }
 
         out.append(
             ToolInfo(
@@ -127,7 +219,14 @@ async def run_command(line: str, context) -> CommandResultOut:
     )
 
 
-__all__ = ["list_commands", "list_modes", "list_tools", "run_command"]
+__all__ = [
+    "list_commands",
+    "list_modes",
+    "list_skills",
+    "list_subagents",
+    "list_tools",
+    "run_command",
+]
 
 
 def list_models(settings=None) -> list[dict]:
@@ -153,5 +252,20 @@ def list_skills(cwd: str | None = None) -> dict:
     skills, diags = discover_skills(cwd)
     return {
         "skills": [s.to_dict() for s in skills],
+        "diagnostics": [str(d) for d in diags],
+    }
+
+
+def list_subagents(cwd: str | None = None) -> dict:
+    """已发现的子代理（级别 1 信息）。
+
+    只返回 name / description / 工具白名单 —— 定义正文是子代理自己的
+    身份，不该塞给父 agent 的调用方。
+    """
+    from ..subagents.registry import discover_subagents
+
+    definitions, diags = discover_subagents(cwd)
+    return {
+        "subagents": [d.to_dict() for d in definitions],
         "diagnostics": [str(d) for d in diags],
     }

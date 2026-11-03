@@ -36,6 +36,7 @@ python -m anvil --sessions              # 会话列表
 - **会话持久化**：`~/.anvil/sessions.db`（SQLite + WAL）
 - **斜杠命令**：`/init`、`/plan`、`/build`、`/sessions` 等
 - **联网能力**：`web_search` 检索（保留来源 URL）/ `fetch_url` 读正文
+- **子代理**：派独立子代理跑专注子任务，拿回结构化报告（`/subagents` 查看）
 
 设计文档见 [anvil/docs/](anvil/docs/)，索引在 [anvil/docs/README.md](anvil/docs/README.md)。
 

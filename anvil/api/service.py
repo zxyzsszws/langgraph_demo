@@ -31,7 +31,15 @@ from typing import Any
 
 from ..config import Settings
 from ..store import SessionStore, anvil_home, default_db_path
-from .catalog import list_commands, list_modes, list_models, list_skills, list_tools, run_command
+from .catalog import (
+    list_commands,
+    list_modes,
+    list_models,
+    list_skills,
+    list_subagents,
+    list_tools,
+    run_command,
+)
 from .context import DEFAULT_DEBUG_MESSAGES, build_context
 from .messages import MessageService
 from .models import (
@@ -325,6 +333,10 @@ class ApiService:
     def skills(self) -> dict:
         """已发现的技能 (name / description / location)。"""
         return list_skills(self.cwd)
+
+    def subagents(self) -> dict:
+        """已发现的子代理 (name / description / 工具白名单)。"""
+        return list_subagents(self.cwd)
 
     def commands(self):
         return list_commands()

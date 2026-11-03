@@ -128,6 +128,15 @@ TOOL_PROMPTS: dict[str, ToolPrompt] = {
             "Prefer the snippet unless you need the page's actual details",
         ),
     ),
+    "subagent": ToolPrompt(
+        snippet="Delegate a self-contained subtask to a subagent and get a report back",
+        guidelines=(
+            "Use subagent for a subtask that is self-contained and would otherwise flood this conversation",
+            "The subagent cannot see this conversation — write the task as a complete brief",
+            "Subagents run with their own tool permissions; check what the subagent can do before relying on it",
+            "Call subagent with no task to list the available subagents",
+        ),
+    ),
 }
 
 
@@ -166,6 +175,7 @@ STABLE_TOOL_ORDER: tuple[str, ...] = (
     "bash",
     "web_search",
     "fetch_url",
+    "subagent",
 )
 
 
@@ -314,6 +324,7 @@ def build_sections(
     cwd: str | Path | None = None,
     context_files: list[ContextFile] | None = None,
     skills: list[Skill] | None = None,
+    subagents: list | None = None,
 ) -> dict[str, str]:
     """构造各段内容。
 
@@ -327,6 +338,9 @@ def build_sections(
         skills: 已发现的技能 (级别 1: name / description / location)。
             不传则不加 ``<skills>`` 段 —— 保证「没装技能」的 prompt
             和引入技能前**逐字节相同**。
+        subagents: 已发现的子代理定义 (name / description)。
+            不传则不加 ``<subagents>`` 段 —— 同理, 保证「没装子代理」
+            的 prompt 与引入本功能前**逐字节相同**。
         no_tools: 告知模型本次没有可用工具。默认 ``False``,
             所以只有显式打开时才多出这一段 —— 其余 agent 的 prompt
             逐字节不变。
@@ -369,6 +383,20 @@ def build_sections(
         if rendered_skills:
             sections["skills"] = rendered_skills
 
+    # <subagents> —— 同理, 没子代理就不出现。
+    #
+    # 只放 name/description —— 父 agent 需要**持续知道**有哪些子代理可派,
+    # 所以这份清单进 system prompt (与 skills 同款做法)。
+    #
+    # 字节稳定性靠两点: 清单按 name 排序 (registry 保证), 且没子代理时
+    # 整段不出现。
+    if subagents:
+        from ..subagents.registry import render_subagents
+
+        rendered_subagents = render_subagents(subagents)
+        if rendered_subagents:
+            sections["subagents"] = rendered_subagents
+
     return sections
 
 
@@ -378,6 +406,7 @@ def build_system_prompt(
     wrap_preamble: bool = True,
     load_context: bool = True,
     load_skills: bool = True,
+    load_subagents: bool = True,
 ) -> SystemPrompt:
     """构造完整的 system prompt。
 
@@ -392,12 +421,16 @@ def build_system_prompt(
         load_context: 是否自动发现并加载 AGENTS.md 等上下文文件。
             关掉则只传显式给的 ``context_files``。
         load_skills: 是否自动发现技能。关掉则不加 ``<skills>`` 段。
+        load_subagents: 是否自动发现子代理。关掉则不加 ``<subagents>`` 段。
         no_tools: 告知模型本次没有可用工具。默认 ``False``。
         preamble: 覆盖默认 preamble。``None`` 用默认值。
 
     注意: 技能**列表**进 prompt, 技能**正文**不进 —— 正文由模型在
     判断任务匹配后用 ``read`` 读 (渐进式加载, 见 :mod:`.skills`)。
     没装技能时本函数产出的字节与引入技能前完全相同。
+
+    子代理同理: 只有**清单**进 prompt, 定义正文是子代理自己的身份,
+    不进父 agent 的上下文 (见 :mod:`anvil.subagents`)。
     """
     resolved_cwd = Path(cwd).resolve() if cwd else Path.cwd().resolve()
 
@@ -410,11 +443,19 @@ def build_system_prompt(
         skills, _diagnostics = discover_skills(resolved_cwd)
         # 诊断信息不打断构造 —— 坏技能只是不被收录, 由调用方决定怎么报
 
+    subagents: list = []
+    if load_subagents:
+        from ..subagents.registry import discover_subagents
+
+        subagents, _sub_diags = discover_subagents(resolved_cwd)
+        # 同上 —— 坏定义只是不被收录
+
     sections = build_sections(
         tools,
         resolved_cwd,
         context_files,
         skills,
+        subagents,
     )
     text = render_sections(sections, wrap_preamble=wrap_preamble)
     return SystemPrompt(sections=sections, text=text)

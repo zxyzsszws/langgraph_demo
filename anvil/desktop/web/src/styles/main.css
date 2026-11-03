@@ -531,6 +531,29 @@
   .tool.rejected { border-color: rgba(242,119,122,.4); }
   .tool.rejected .tool-head { background: rgba(242,119,122,.07); }
 
+  /*
+    子代理的补充参数 (context / model)。
+
+    用两栏 grid 而不是嵌套 box —— .tool-body 已经有边框了,
+    再套一层带边框的容器就是「一个 box 套多个框」。
+  */
+  .tool-extra {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 10px;
+    margin: 0 0 8px;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tool-extra dt {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .tool-extra dd {
+    margin: 0;
+    word-break: break-word;
+  }
+
   /* 展开指示器: 没它就分不清能不能点 */
   .tool-head::after {
     content: "▸";

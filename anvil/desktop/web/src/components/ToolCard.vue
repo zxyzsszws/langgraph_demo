@@ -18,6 +18,22 @@
 
     <div v-show="open" class="tool-body" @click.stop>
       <!--
+        子代理的补充参数 (``context`` / ``model``)。
+
+        头部只显示「派给谁 + 干什么」 —— 那两行才是用户关心的。
+        但这两个参数对**排查**很重要 (模型选错了模型? 上下文没传够?),
+        所以展开时把它们列出来。
+
+        其他工具不显示这个块 —— 它们的参数在头部一行已经说完了,
+        再列一遍是噪音。
+      -->
+      <dl v-if="extraArgs.length" class="tool-extra">
+        <template v-for="e in extraArgs" :key="e.key">
+          <dt>{{ e.key }}</dt>
+          <dd>{{ e.value }}</dd>
+        </template>
+      </dl>
+      <!--
         结果展示分三档, 都**不做 Markdown 渲染**。
 
         工具结果里大量是 JSON / SQL DDL / 源码 / 目录列表 —— 带 ``|`` 的
@@ -79,6 +95,13 @@ const argsText = computed(() => {
   // 搜索类工具只显示检索式 —— num_results 是默认值, 每天都看一遍没意义
   if (name === 'web_search' && args.query) return args.query
   if (name === 'fetch_url' && args.url) return args.url
+  // 子代理: 派给谁 + 干什么。其余参数 (context / model) 是补充,
+  // 展开后能看到。
+  if (name === 'subagent') {
+    const who = args.agent || '(未指定)'
+    const what = args.task ? ` — ${args.task}` : ''
+    return `${who}${what}`
+  }
   return Object.entries(args)
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(' ')
@@ -103,6 +126,22 @@ const bodyText = computed(() => {
   const r = result.value
   if (!r) return ''
   return r.content || '(空)'
+})
+
+/**
+ * Extra arguments worth showing in the expanded body.
+ *
+ * Only ``subagent`` has any: the header shows "who" and "what", but
+ * ``context`` and ``model`` are what you need when a delegation
+ * misbehaves. Other tools keep their arguments in the header line.
+ */
+const extraArgs = computed(() => {
+  if (toolName.value !== 'subagent') return []
+  const args = tool.value.args || {}
+  const out = []
+  if (args.context) out.push({ key: 'context', value: String(args.context) })
+  if (args.model) out.push({ key: 'model', value: String(args.model) })
+  return out
 })
 
 /**

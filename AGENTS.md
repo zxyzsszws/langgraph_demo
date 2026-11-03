@@ -14,6 +14,7 @@ Two **independent** subprojects sharing one `.venv/`:
   - `store/` -- session and checkpoint storage (SQLite)
   - `agents/` `middleware/` `tools/` `commands/` -- agent core
   - `search/` -- web search providers, retriever, page fetch
+  - `subagents/` -- subagent definitions, registry, result, budget, runner
   - `api/` -- business service layer (no web framework dependency)
   - `server/` -- HTTP/SSE protocol layer (FastAPI)
   - `cli/` -- command-line entry points
@@ -32,7 +33,7 @@ be relocated as a whole.
 
 ## Common commands
 
-1. Run anvil tests: `pytest tests/ -q` (686 tests)
+1. Run anvil tests: `pytest tests/ -q` (800 tests)
 2. Run report tests: `pytest report_agent/tests/ -q` (50 tests)
 3. Run the agent: `python -m anvil "your question"`
 4. Read-only exploration: `python -m anvil --plan "your question"`
@@ -41,7 +42,9 @@ be relocated as a whole.
 6. Start the web UI: `python -m anvil server` (defaults to 127.0.0.1:8010)
 7. Skills: `/skill` to list / `/skill:<name>` to load (place at
    `<cwd>/.anvil/skills/<name>/SKILL.md`)
-8. Settings: `--settings` to inspect / `--init-settings` to generate a template
+8. Subagents: `/subagents` to list (place at
+   `<cwd>/.anvil/subagents/<name>.md`)
+9. Settings: `--settings` to inspect / `--init-settings` to generate a template
    / `--models` to list models
 
 The two test directories contain **files with the same names**, so pytest must
@@ -68,3 +71,10 @@ to be silently skipped during collection.
   cited. The `web_search` / `fetch_url` tools are bound in `api_tools` for
   every agent (never trimmed); permission lives in the guard only. See
   `anvil/docs/search.md`.
+- A subagent's `tools` whitelist that is omitted means **no tools at all**
+  (fail-closed) -- deliberately unlike Claude Code, which inherits the
+  parent's tools. The subagent's system prompt stays byte-identical to the
+  parent's; only `allowed_tools` narrows. See `anvil/docs/subagents.md`.
+- The `subagent` tool needs the `ToolRuntime[SubagentContext, Any]`
+  annotation: `runtime: Any` is not injected and leaks into the model's
+  schema. See `anvil/docs/subagents.md` section 4.1.

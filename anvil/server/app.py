@@ -366,6 +366,10 @@ def create_app(service: ApiService | None = None) -> FastAPI:
     async def skills(request: Request):
         return api(request).skills()
 
+    @app.get("/api/subagents")
+    async def subagents(request: Request):
+        return api(request).subagents()
+
     @app.get("/api/models")
     async def models(request: Request):
         return {"models": api(request).models()}

@@ -12,9 +12,10 @@ anvil/                        编码 agent
 ├── agents/                   agent 形态（build / plan）
 ├── compact/                  会话压缩（预算 / 模板 / 切分 / 服务）
 ├── middleware/               观测 / 护栏 / 上下文 / 模式提示
-├── tools/                    read / edit / write / bash / web
+├── tools/                    read / edit / write / bash / web / subagent
 ├── commands/                 斜杠命令
 ├── search/                   联网搜索与网页抓取
+├── subagents/                子代理：定义、注册表、结果、预算、运行器
 ├── api/                      业务服务层（无 web 框架依赖）
 ├── server/                   HTTP/SSE 协议层
 ├── cli/                      命令行入口（agent / server）
@@ -34,6 +35,9 @@ anvil/docs/
 ├── frontend.md               前端：Vue 3 + Element Plus，壳换库内容不换
 ├── themes.md                 主题：四套配色、变量结构、color-mix 派生
 ├── search.md                 联网搜索：URL 保留、多源降级、网页抓取、SSRF
+├── subagents.md              子代理：定义、派发、权限隔离、结果（已实现）
+├── subagents-design.md       子代理设计提案（决策依据）
+├── research/                 调研：主流 subagent 实现的市场对比
 ├── pi-context-research.md    调研 pi 的 context 注入与斜杠命令
 └── probes/                   实测脚本（产出上述数据）
 ```
@@ -194,6 +198,56 @@ pi coding agent 1.2.0 的 context 注入与斜杠命令实现。
 
 > 踩过的坑都在文档里：漏了「反爬」「验证码」两个限流 marker，导致被限流
 > 的源进不了冷却表；跳转壳的正则不匹配尾部的省略号。
+
+### [subagents.md](subagents.md) — 子代理（已实现）
+
+派一个独立的子代理去干活，拿回一份报告。定义在
+`<cwd>/.anvil/subagents/<name>.md`，通过 `subagent` 工具派活。
+
+关键结论：
+
+- **子代理复用 `BaseAgent` 的三层工具结构** —— `api_tools` 绑全量、
+  `allowed_tools` 收窄，于是子代理的 system prompt 与主会话**逐字节相同**，
+  缓存前缀共享
+- **身份信息走 messages 不走 system prompt** —— 与 btw 完全同构
+- **`tools` 省略 = 全部拒绝**（fail-closed）—— **有意偏离 Claude Code**
+  （它省略即继承父的全部工具）。anvil 的子代理类型会越来越多，漏写
+  权限字段的后果是「静默获得全部权限」
+- **结果双通道**：小结果给文本，大产物落盘 + 回传路径
+- **verdict 必须结构化** —— `ok=true` 只代表子代理正常结束，不代表任务
+  被完成
+- **深度护栏三道**：子代理默认**没有** `subagent` 工具（物理隔离）+
+  定义里的 `depth` + 全局 `Budget.max_depth`
+- **同步 / 异步双实现** —— CLI 走 `invoke()`，Web 走 `astream()`，
+  工具用 `StructuredTool.from_function(func, coroutine)` 同时提供
+
+实测：真模型跑通「父 → 子 → 报告 → 父作答」完整链路。
+
+### [subagents-design.md](subagents-design.md) — 子代理设计（提案与决策依据）
+
+给 anvil 加真正的子代理：父 agent 派专注的子任务，子代理有独立上下文、
+独立权限、结构化结果。
+
+关键结论：
+
+- **子代理复用 `BaseAgent` 的三层工具结构** —— `api_tools` 绑全量、
+  `allowed_tools` 收窄，于是子代理的 system prompt 与主会话**逐字节相同**，
+  缓存前缀共享
+- **身份信息走 messages 不走 system prompt** —— 与 btw 完全同构
+- **`tools` 省略 = 全部拒绝**（fail-closed）—— **有意偏离 Claude Code**
+  （它省略即继承父的全部工具）。anvil 的子代理类型会越来越多，漏写
+  权限字段的后果是「静默获得全部权限」
+- **结果双通道**：小结果给文本，大产物落盘 + 回传路径
+- **verdict 必须结构化** —— `ok=true` 只代表子代理正常结束，不代表任务
+  被完成
+- **深度护栏两道**：子代理默认**没有** `subagent` 工具（物理隔离）+
+  `depth` 运行时校验
+
+> 已实测：`TOOL_ROOT` 不会被并发子代理串台（LangChain 走
+> `copy_context().run` 线程池，context 会拷贝）。
+
+调研底稿见 [research/subagent-market-survey.md](research/subagent-market-survey.md)，
+含 Claude Code 的 `AgentInput` 与 agent 定义 frontmatter 的逐字 schema 摘录。
 
 ## 实测脚本
 

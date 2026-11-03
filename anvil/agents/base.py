@@ -233,6 +233,10 @@ class BaseAgent:
 
         ``anvil.context.build_system_prompt`` 内部的 ``stable_tool_names()``
         已经保证这一点, 这里只是不把任何工具集传进去。
+
+        ``load_subagents`` **必须**保持默认 (``True``) —— 父 agent 需要
+        持续知道有哪些子代理可派。关掉它, ``subagent`` 工具就成了
+        一个模型不知道怎么用的盲盒。
         """
         return build_system_prompt(
             cwd=self.cwd,
