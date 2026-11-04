@@ -26,13 +26,22 @@
     同 btw: 子代理是**某次派发**的产物, 看完就该收起。做成常驻区域会
     让人以为它是主界面的一部分。
   -->
+  <!--
+    ``resizable`` —— Element 自带的拖动条（跟 btw 面板同一套）。
+
+    宽度存成 CSS 变量 ``--sub-panel-width``，抽屉的 size 读它，
+    所以重新打开时还是上次那个宽度。
+  -->
   <el-drawer
     :model-value="visible"
     direction="rtl"
-    size="520px"
+    :size="'var(--sub-panel-width, 520px)'"
+    resizable
     :with-header="false"
     class="sub-drawer"
     @update:model-value="onDrawerToggle"
+    @resize="onResize"
+    @resize-end="onResizeEnd"
   >
     <aside class="sub-panel" role="dialog" aria-label="子代理">
       <header class="sub-head">
@@ -119,6 +128,12 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { renderText } from '../lib/markdown'
+import {
+  clampPanelWidth,
+  maxPanelWidth,
+  readPanelWidth,
+  savePanelWidth,
+} from '../lib/panelWidth'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -131,6 +146,88 @@ const props = defineProps({
 const emit = defineEmits(['close', 'refresh', 'load'])
 
 const listEl = ref(null)
+
+/**
+ * 面板宽度（跟 btw 面板同一套逻辑）。
+ *
+ * 存在 localStorage 里，每次打开抽屉时恢复。Element 的 resizable
+ * 只管「这一次的拖动」，不管「下次打开还是这个宽」。
+ *
+ * 宽度同时写进 CSS 变量 ``--sub-panel-width`` —— 抽屉的 size 属性
+ * 读的就是它，所以重新打开时 Element 会自动用这个宽度。
+ */
+const PANEL_WIDTH_KEY = 'subagent'
+const PANEL_WIDTH_DEFAULT = 520
+const panelWidth = ref(readPanelWidth(PANEL_WIDTH_KEY, PANEL_WIDTH_DEFAULT))
+
+/** 把宽度写进 CSS 变量 —— 抽屉的 size 读它。 */
+function applyPanelWidth() {
+  if (typeof document === 'undefined') return
+  const v = clampPanelWidth(
+    Math.min(panelWidth.value, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  document.documentElement.style.setProperty('--sub-panel-width', `${v}px`)
+}
+
+/** 拖动中 —— 只更新显示，不写盘（每帧写盘是几十次 IO）。 */
+function onResize(_evt, size) {
+  // 写 CSS 变量而不是直接改 DOM：CSS 里有
+  // `width: var(--sub-panel-width) !important`，变量才是唯一真值。
+  // 直接改行内样式的话，Vue 下一次渲染会用 Element 算出的值
+  // （没夹过边界的）盖回去。
+  const v = clampPanelWidth(
+    Math.min(size, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--sub-panel-width', `${v}px`)
+  }
+}
+
+/** 松手 —— 写盘。写的是夹过的值。 */
+function onResizeEnd(_evt, size) {
+  const v = clampPanelWidth(
+    Math.min(size, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--sub-panel-width', `${v}px`)
+  }
+  savePanelWidth(PANEL_WIDTH_KEY, v)
+}
+
+// 视口变窄时把宽度收回来。
+//
+// 不收的话：用户拖到 700px, 然后把窗口缩到 900px —— 面板还是 700px,
+// 主区只剩 200px, 完全没法用。
+watch(
+  () => (typeof window !== 'undefined' ? window.innerWidth : 0),
+  (vw) => {
+    const capped = clampPanelWidth(
+      Math.min(panelWidth.value, maxPanelWidth(vw)),
+      PANEL_WIDTH_DEFAULT
+    )
+    if (capped !== panelWidth.value) {
+      panelWidth.value = capped
+      applyPanelWidth()
+    }
+  }
+)
+
+// 抽屉打开时把存好的宽度应用上去。
+watch(
+  () => props.visible,
+  async (v) => {
+    if (v) {
+      await nextTick()
+      applyPanelWidth()
+    }
+  }
+)
 /**
  * 当前展开的 run。
  *

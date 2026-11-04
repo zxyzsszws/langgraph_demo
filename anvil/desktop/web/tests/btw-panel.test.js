@@ -15,7 +15,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
+import fs from 'node:fs'
+import path from 'node:path'
 import BtwPanel from '../src/components/BtwPanel.vue'
+
+const WEB_ROOT = path.resolve(__dirname, '..')
+const readFile = (rel) => fs.readFileSync(path.join(WEB_ROOT, rel), 'utf8')
 
 /**
  * 挂载并等抽屉真的渲染出来。
@@ -46,12 +51,19 @@ function q(sel) {
 /**
  * 真正的输入元素。
  *
- * `.btw-input` 现在是 el-input 的外层 div，`value` / `dispatchEvent` /
- * `disabled` 都在里层的 <textarea> 上。查外层会拿到 undefined 或抛
+ * `.btw-input` **就是**那个 <textarea> 本身。
+ *
+ * 以前它是 el-input 的外层 div，`value` / `dispatchEvent` / `disabled`
+ * 都在里层的 <textarea> 上。查外层会拿到 undefined 或抛
  * "Cannot read properties of null"。
+ *
+ * 换回原生 textarea 是为了跟主会话的输入框**逐像素**一致：
+ * Element 的 el-input type="textarea" 会拿 placeholder 去算高度
+ * （autosize），而侧边面板只有 ~130px 宽，placeholder 折成三行，
+ * 输入框就变成 69px 高 —— 而主会话是 26px。
  */
 function textarea() {
-  return q('.btw-input textarea')
+  return q('.btw-input')
 }
 
 /** 发送/停止按钮是 el-button，`disabled` 在内层 <button> 上。 */
@@ -241,35 +253,127 @@ describe('渲染方式', () => {
     expect(block).toMatch(/color:\s*var\(--text\)/)
   })
 
-  it('输入区用 grid, 不用 flex', async () => {
-    // flex + stretch 看起来够用, 但 el-input 的包装层自带高度、
-    // 按钮也自带 margin, 两者算出的大小不一致 —— 实测顶端对齐了、
-    // 底部还差 14px。grid 的隐式行会把两个格子拉到同一高度,
-    // 不依赖任何一边的声明。
+  it('输入区是 column 布局, 输入框和按钮在同一行', async () => {
+    /*
+      旧结论「已推翻」。
+
+      原来是 ``display: grid; grid-template-columns: 1fr auto; gap: 8px;
+      align-items: stretch`` —— 两个独立格子，输入框一个、按钮一个。
+      后果是：
+      - 输入框 47px（Element 拿 placeholder 算的高度），主会话是 26px
+      - 发送按钮 67.6px，主会话是 32px
+      - 输入框只剩 133px 宽（网格列 ``1fr auto`` + 按钮占位）
+
+      现在跟主会话一样：``.btw-input-wrap`` 是一个带边框的容器，
+      里面输入框和按钮并排。``.btw-foot`` 只负责把 wrap 和快捷键提示
+      **竖着**排（提示在输入框下面，不是在右边）。
+    */
     const css = await readPanelStyle()
-    const block = cssBlock(css, '.btw-foot')
-    expect(block).toBeTruthy()
-    expect(block).toMatch(/display:\s*grid/)
-    expect(block).toMatch(/align-items:\s*stretch/)
-    expect(block).not.toMatch(/align-items:\s*flex-end/)
-    expect(block).not.toMatch(/display:\s*flex/)
+    const foot = cssBlock(css, '.btw-foot')
+    expect(foot).toBeTruthy()
+    expect(foot).toMatch(/display:\s*flex/)
+    expect(foot).toMatch(/flex-direction:\s*column/)
+
+    // 输入框和按钮在同一个带边框的容器里
+    const wrap = cssBlock(css, '.btw-input-wrap')
+    expect(wrap).toBeTruthy()
+    expect(wrap).toMatch(/display:\s*flex/)
+    expect(wrap).toMatch(/align-items:\s*flex-end/)
   })
 
-  it('发送按钮被 grid 拉到与输入框同高', async () => {
-    const css = await readPanelStyle()
-    const block = cssBlock(css, '.btw-send')
-    expect(block).toBeTruthy()
-    // 不再用写死的 min-height 做对齐, 靠 grid 的 align-items: stretch
-    expect(block).not.toMatch(/min-height/)
+  it('发送按钮跟主会话一样是 32px, 不再被拉成 100%', async () => {
+    /*
+      旧结论「已推翻」。
 
-    // 关键声明在合并块里 (`.btw-send, .btw-send :deep(> span), ...`):
-    //   1. height: 100% —— 外层 div 跟格子同高。el-button 内部的 <button>
-    //      自带 height, 光靠父级 stretch 传不下去, 实测只有 32px。
-    //   2. margin: 0 —— Element 给相邻按钮加的 margin 会把它压矮。
+      原来是 ``height: 100%`` —— 格子有多高按钮就有多高。而格子被
+      textarea 擑到了 67px，按钮就跟着变成 67px。
+
+      现在是固定 32px，跟主会话的「发送」一模一样。
+    */
+    const css = await readPanelStyle()
+    // 规则写在合并块里 (`.btw-send, .btw-send :deep(> span), ...`):
+    //   1. height: 32px —— 跟主会话的发送按钮同高
+    //   2. margin: 0 —— Element 给相邻按钮加的 margin 会把它压矮
+    //   3. min-width: 58px —— 跟主会话一致
     const merged = css.match(/\.btw-send[^{]*\{[^}]*\}/s)
     expect(merged).toBeTruthy()
-    expect(merged[0]).toMatch(/height:\s*100%/)
+    expect(merged[0]).toMatch(/height:\s*32px/)
     expect(merged[0]).toMatch(/margin:\s*0/)
+    expect(merged[0]).toMatch(/min-width:\s*58px/)
+
+    // 不能再出现「拉满」和写死 min-height
+    expect(merged[0]).not.toMatch(/height:\s*100%/)
+    expect(merged[0]).not.toMatch(/min-height/)
+  })
+
+  it('输入框跟主会话一样只占一行高', async () => {
+    /*
+      旧结论「已推翻」。
+
+      原来的 ``min-height: 56px`` + ``rows=2`` 让输入框至少两行高
+      （实测 51.6px）。现在跟主会话一样只有一行（26px），内容多了
+      由 autoSize() 擑高。
+
+      而且必须是**原生 textarea** —— Element 的 el-input 会拿
+      placeholder 去量高度，侧边面板只有 ~130px 宽，placeholder
+      「问点什么…（Enter 发送，Shift+Enter 换行）」会折成三行。
+    */
+    const css = await readPanelStyle()
+    const block = cssBlock(css, '.btw-input')
+    expect(block).toBeTruthy()
+    expect(block).toMatch(/height:\s*26px/)
+    expect(block).not.toMatch(/min-height:\s*56px/)
+    // 原生 textarea：没有 Element 的包装层
+    expect(block).toMatch(/resize:\s*none/)
+  })
+
+  it('快捷键提示在输入框下面, 不在右边', async () => {
+    /*
+      之前提示写在 placeholder 里，被 scrollHeight 量进去了 ——
+      侧边面板只有 ~130px 宽，那句话会折成三行。
+
+      现在提到输入框下面（.btw-hints），输入框才能回到一行高。
+    */
+    const src = readFile('src/components/BtwPanel.vue')
+    // placeholder 里不能带那串长提示
+    expect(src).not.toMatch(/placeholder="[^"]*Shift\+Enter[^"]*"/)
+    expect(src).toMatch(/class="btw-hints"/)
+  })
+})
+
+describe('单一真值来源', () => {
+  /*
+    实战踩到的坑：改了 BtwPanel.vue 的 scoped 样式，一点用都没有。
+
+    根因是 main.css 里**同时**有一整套全局的 .btw-foot / .btw-input /
+    .btw-send 规则（Element 时代的写法）。main.css 在 scoped 样式
+    之后加载，同优先级下全局的赢 —— 于是 scoped 里改的 height: 32px
+    被全局的 height: 100% 盖掉。
+
+    这跟 frontend.md 里记的「scoped 赢了，改 main.css 不生效」是
+    同一个坑的反面：**全局赢了，改 scoped 不生效**。
+
+    所以这里守的是：这些选择器只能出现在组件里，不能同时出现在
+    main.css。
+  */
+  const GLOBAL_DUP = ['.btw-foot', '.btw-input', '.btw-send', '.btw-input-wrap']
+
+  it('main.css 里不再有 btw 输入区的全局规则', async () => {
+    const main = readFile('src/styles/main.css')
+    for (const sel of GLOBAL_DUP) {
+      // 去掉注释后再找，避免注释里的说明文字被算成规则
+      const stripped = main.replace(/\/\*[\s\S]*?\*\//g, '')
+      const re = new RegExp('(^|[},])\\s*' + sel.replace('.', '\\.') + '\\s*[,{]', 'm')
+      expect(re.test(stripped), `main.css 里不该再有 ${sel} 的全局规则`).toBe(false)
+    }
+  })
+
+  it('btw 输入区的样式只在组件里定义一次', async () => {
+    const css = await readPanelStyle()
+    for (const sel of GLOBAL_DUP) {
+      const hits = css.match(new RegExp(sel.replace('.', '\\.') + '\\s*[,{]', 'g'))
+      expect(hits === null || hits.length <= 1, `${sel} 在组件里出现了多次`).toBe(true)
+    }
   })
 })
 

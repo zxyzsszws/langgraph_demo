@@ -7,13 +7,25 @@
     `v-model` 绑 visible：关掉时 Element 会 emit update:modelValue，
     这里翻译成原有的 close 事件，父组件不用改。
   -->
+  <!--
+    ``resizable`` —— Element 自带的拖动条（跟 btw / 子代理面板同一套）。
+
+    上下文面板默认 520px，但 debug 模式下的 system prompt 全文可能
+    很长 —— 窄面板里看 system prompt 是一件痛苦的事。
+
+    宽度存成 CSS 变量 ``--ctx-panel-width``，抽屉的 size 读它，
+    所以重新打开时还是上次那个宽度。
+  -->
   <el-drawer
     :model-value="visible"
     direction="rtl"
-    size="520px"
+    :size="'var(--ctx-panel-width, 520px)'"
+    resizable
     :with-header="false"
     class="ctx-drawer"
     @update:model-value="onDrawerToggle"
+    @resize="onResize"
+    @resize-end="onResizeEnd"
   >
     <div class="ctx-panel">
       <div class="ctx-head">
@@ -123,7 +135,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import {
+  clampPanelWidth,
+  maxPanelWidth,
+  readPanelWidth,
+  savePanelWidth,
+} from '../lib/panelWidth'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -133,6 +151,85 @@ const props = defineProps({
   msgLimit: { type: Number, default: 8 },
 })
 const emit = defineEmits(['close', 'update:debug'])
+
+/**
+ * 面板宽度（跟 btw / 子代理面板同一套逻辑）。
+ *
+ * 存在 localStorage 里，每次打开抽屉时恢复。Element 的 resizable
+ * 只管「这一次的拖动」，不管「下次打开还是这个宽」。
+ *
+ * 宽度同时写进 CSS 变量 ``--ctx-panel-width`` —— 抽屉的 size 属性
+ * 读的就是它，所以重新打开时 Element 会自动用这个宽度。
+ */
+const PANEL_WIDTH_KEY = 'context'
+const PANEL_WIDTH_DEFAULT = 520
+const panelWidth = ref(readPanelWidth(PANEL_WIDTH_KEY, PANEL_WIDTH_DEFAULT))
+
+/** 把宽度写进 CSS 变量 —— 抽屉的 size 读它。 */
+function applyPanelWidth() {
+  if (typeof document === 'undefined') return
+  const v = clampPanelWidth(
+    Math.min(panelWidth.value, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  document.documentElement.style.setProperty('--ctx-panel-width', `${v}px`)
+}
+
+/** 拖动中 —— 只更新显示，不写盘（每帧写盘是几十次 IO）。 */
+function onResize(_evt, size) {
+  // 写 CSS 变量而不是直接改 DOM：CSS 里有
+  // `width: var(--ctx-panel-width) !important`，变量才是唯一真值。
+  // 直接改行内样式的话，Vue 下一次渲染会用 Element 算出的值
+  // （没夹过边界的）盖回去。
+  const v = clampPanelWidth(
+    Math.min(size, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--ctx-panel-width', `${v}px`)
+  }
+}
+
+/** 松手 —— 写盘。写的是夹过的值。 */
+function onResizeEnd(_evt, size) {
+  const v = clampPanelWidth(
+    Math.min(size, maxPanelWidth(window.innerWidth)),
+    PANEL_WIDTH_DEFAULT
+  )
+  panelWidth.value = v
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--ctx-panel-width', `${v}px`)
+  }
+  savePanelWidth(PANEL_WIDTH_KEY, v)
+}
+
+// 视口变窄时把宽度收回来。
+watch(
+  () => (typeof window !== 'undefined' ? window.innerWidth : 0),
+  (vw) => {
+    const capped = clampPanelWidth(
+      Math.min(panelWidth.value, maxPanelWidth(vw)),
+      PANEL_WIDTH_DEFAULT
+    )
+    if (capped !== panelWidth.value) {
+      panelWidth.value = capped
+      applyPanelWidth()
+    }
+  }
+)
+
+// 抽屉打开时把存好的宽度应用上去。
+watch(
+  () => props.visible,
+  async (v) => {
+    if (v) {
+      await nextTick()
+      applyPanelWidth()
+    }
+  }
+)
 
 /**
  * 抽屉自己关了 → 告知父组件。

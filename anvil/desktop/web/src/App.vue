@@ -10,6 +10,9 @@
       :sessions="sessions"
       :workspaces="workspaces"
       :active-id="threadId"
+      :width="sidebarWidth.effective.value"
+      :min-width="sidebarWidth.MIN_WIDTH"
+      :max-width="sidebarWidth.MAX_WIDTH"
       @new-session="newSession"
       @open-session="openSession"
       @rename-session="renameSession"
@@ -17,6 +20,9 @@
       @archive-session="archiveSession"
       @add-workspace="openPicker"
       @remove-workspace="removeWorkspace"
+      @start-drag="sidebarWidth.startDrag"
+      @set-width="sidebarWidth.setWidth"
+      @reset-width="sidebarWidth.setWidth(sidebarWidth.DEFAULT_WIDTH)"
     />
 
     <main id="main">
@@ -145,6 +151,7 @@ import { askConfirm } from './composables/useConfirm'
 import { shouldStick } from './lib/markdown'
 import { THEMES, getTheme, setTheme } from './lib/theme'
 import { createToasts } from './composables/useToasts'
+import { useSidebarWidth } from './composables/useSidebarWidth'
 import AppSidebar from './components/AppSidebar.vue'
 import BtwPanel from './components/BtwPanel.vue'
 import Composer from './components/Composer.vue'
@@ -162,6 +169,17 @@ const STORAGE_KEY = 'anvil.threadId'
 // 确认弹窗的状态。全应用共用一份 —— 同一时刻只该有一个确认框。
 
 const sidebarVisible = ref(true)
+
+/**
+ * 侧栏宽度。
+ *
+ * 宽度写在 ``--sidebar-width`` 这个 CSS 变量上, 而不是直接改侧栏元素的
+ * style —— CSS 变量能同时作用到 ``#sidebar`` 和拖动条, 两者不会脱节。
+ */
+const sidebarWidth = useSidebarWidth({
+  visible: () => sidebarVisible.value,
+  viewportWidth: () => (typeof window !== 'undefined' ? window.innerWidth : 0),
+})
 const threadId = ref('')
 const mode = ref('build')
 const model = ref('')

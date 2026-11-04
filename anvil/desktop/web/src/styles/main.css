@@ -3,6 +3,34 @@
      这里只留字体栈 —— 它不随主题变。 */
   :root {
     --mono: ui-monospace, Consolas, monospace;
+    /*
+      侧栏宽度。
+
+      写在 :root 里而不是只写在 #sidebar 的 fallback 里: JS 会在
+      <html> 上设同一个变量, 而 ``:root`` 就是 <html>。CSS 变量是
+      **继承**的, 所以 #sidebar 直接用 var(--sidebar-width) 就行。
+
+      默认值必须存在: 首帧到 JS 读完 localStorage 之间有一个窗口,
+      那段时间侧栏得有宽度 (否则会先塌成 0 再弹开)。
+    */
+    --sidebar-width: 260px;
+
+    /*
+      右侧面板的宽度。
+
+      三个抽屉（上下文 / 旁路问答 / 子代理）各自一份 —— 它们是**独立
+      的面板**，宽度也应该独立：用户可能想看宽的上下文面板，同时
+      用窄的旁路问答。
+
+      值由 JS 写到 <html> 上（拖动时实时更新），这里的默认值只是
+      首帧兜底。
+
+      抽屉的 size 属性读这些变量：``:size="'var(--ctx-panel-width,
+      520px)'"``。Element 的 size 支持任意 CSS 长度。
+    */
+    --ctx-panel-width: 520px;
+    --btw-panel-width: 440px;
+    --sub-panel-width: 520px;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; }
@@ -24,15 +52,53 @@
   #app { display: flex; height: 100vh; }
 
   /* ---------- 侧栏 ---------- */
+  /*
+    宽度来自 ``--sidebar-width`` —— 拖动条改的是这个变量, 不是元素本身。
+
+    为什么用变量而不是直接改 style
+    ==============================
+
+    拖动条和侧栏是**两个**盒子, 但宽度必须一致。变量是它们的**单一
+    真值来源**: 拖动时改一处, 两边同时变。直接改 ``#sidebar`` 的
+    style 的话, 拖动条得自己再算一遍宽度, 两边迟早对不上。
+
+    ``flex: 0 0 var(--sidebar-width)`` 而不是 ``width``: flex-basis
+    才是在 flex 容器里真正决定主轴尺寸的属性, width 在 flex 子项上
+    只是**建议值**。
+
+    ``position: relative`` 是拖动条能绝对定位到边框上的前提 (见
+    AppSidebar.vue 的注释)。
+  */
   #sidebar {
-    width: 260px;
-    flex: 0 0 260px;
+    width: var(--sidebar-width, 260px);
+    flex: 0 0 var(--sidebar-width, 260px);
     background: var(--panel);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
+    position: relative;
+    min-width: 0;
   }
   #sidebar.hidden { display: none; }
+
+  /*
+    拖动中的全局状态。
+
+    挂在 ``<html>`` 上（由 useSidebarWidth 切换）而不是侧栏元素上 ——
+    拖动时鼠标会移出侧栏, 侧栏上的规则就失效了。
+
+    为什么要禁掉选中: 拖一下就把侧栏里的会话标题全选中, 松手是一片蓝。
+  */
+  html.is-resizing,
+  html.is-resizing * {
+    user-select: none !important;
+    cursor: col-resize !important;
+  }
+  /* 拖动时侧栏边框高亮 —— 告诉用户「现在改的就是这条边」 */
+  html.is-resizing #sidebar {
+    border-right-color: var(--accent);
+  }
+
   .side-head {
     padding: 14px 16px;
     border-bottom: 1px solid var(--border);
@@ -1093,6 +1159,41 @@
   height: 100vh;
 }
 
+/* ---------- 右侧抽屉的宽度 ----------
+ *
+ * 宽度由 CSS 变量控制，**而不是** el-drawer 的 size 属性。
+ *
+ * 为什么
+ * =====
+ *
+ * el-drawer 的 ``resizable`` 自带拖动条（位置和 RTL 方向都是对的），
+ * 但它的边界只有 ``[4px, 视口宽]`` —— 4px 是个荒谬的下限（面板只剩
+ * 一条缝），而它的 ``size`` 是 prop，拖动时 Element 会把算出来的
+ * **像素值**写进行内样式，覆盖掉我们给的值。
+ *
+ * 于是有两条路：
+ *
+ * 1. 每次 resize 事件里手动改 DOM —— 但 Vue 会在下一个 tick 用
+ *    Element 算出的值把我们的改动盖回去（两者是同一次渲染）。
+ * 2. 让 CSS 变量当**唯一真值**，用 ``!important`` 保证行内样式
+ *    盖不住它。变量由 JS 在 resize 事件里更新，所以拖动时是实时
+ *    的，而且**天然被我们自己的边界夹住** —— Element 算到 200px，
+ *    我们夹到 320px，变量就写 320px，界面停在 320。
+ *
+ * 选 2。代价是要写 ``!important``，但这里只有一个真值来源，
+ * 不会跟别处打架（跟 frontend.md 里说的「一个 box 套了七个边框」
+ * 那种多真值问题是两回事）。
+ */
+.btw-drawer.el-drawer {
+  width: var(--btw-panel-width, 440px) !important;
+}
+.sub-drawer.el-drawer {
+  width: var(--sub-panel-width, 520px) !important;
+}
+.ctx-drawer.el-drawer {
+  width: var(--ctx-panel-width, 520px) !important;
+}
+
 /* ---------- 工作区树 ---------- */
 .ws-group { margin-bottom: 2px; }
 .ws-caret {
@@ -1236,51 +1337,28 @@
 }
 .btw-note.error { color: var(--err); }
 
-.btw-foot {
-  display: flex;
-  gap: 8px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-  align-items: flex-end;
-}
-.btw-input {
-  flex: 1;
-  min-width: 0;
-  resize: none;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-}
-.btw-input:focus { outline: none; border-color: var(--accent); }
-.btw-input:disabled { opacity: 0.6; }
-.btw-send {
-  flex: 0 0 auto;
-  padding: 8px 14px;
-  border-radius: 8px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 13px;
-  font-weight: 600;
-  /*
-   * 不写 height。高度由 .btw-foot 的 grid + align-items: stretch
-   * 决定，跟随输入框。写死 36px 会让它比两行的输入框矮一半。
-   */
-}
-.btw-send:disabled { opacity: 0.4; cursor: default; }
-.btw-send.stop {
-  background: var(--err);
-  border-color: var(--err);
-  color: var(--on-danger);
-  width: 40px;
-  padding: 0;
-}
+/*
+  btw 面板的输入区样式**不在这里**。
+
+  原来这里有一整套 .btw-foot / .btw-input / .btw-send 的全局规则
+  （Element 时代的写法）。BtwPanel.vue 的 scoped 样式里也有一份。
+
+  两份同时存在，而**全局的那份赢了** —— main.css 在 scoped 样式之后
+  加载，同优先级下后者胜出。结果是：
+
+  - 输入框 47px（Element 算的 min-height），不是主会话的 26px
+  - 发送按钮 67.6px，不是主会话的 32px
+  - .btw-hints 跑到输入框**右边**（.btw-foot 的 flex + gap 还在）
+  - 输入框只剩 133px 宽（.btw-foot 缺 width: 100%）
+
+  改了组件里的 scoped 样式却「一点用都没有」，就是这个原因 ——
+  跟 frontend.md 里记的「scoped 赢了，改 main.css 不生效」是同一个
+  坑的反面：**全局赢了，改 scoped 不生效**。
+
+  真值来源统一放在 BtwPanel.vue 的 scoped 样式里，跟组件在一起。
+  单一真值原则见 frontend.md「同一 selector 只能有一个真值来源」。
+*/
+
 
 /* ---------- 思考过程 (thinking) ---------- */
 /*

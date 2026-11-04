@@ -263,6 +263,71 @@ btw 没有任何工具。
 （`useChat` 的 `hooks.endpoint`）。复制一份流式逻辑会让「工具结果按
 `call_id` 合并」「`done` 时 flush」这些细节有两处要维护，迟早不一致。
 
+## 输入区：跟主会话一样高（已推翻的旧设计）
+
+旧设计里 btw 面板的输入区是 Element 的 `el-input type="textarea"`，跟
+主会话的输入框**长得完全不一样**：
+
+| | 主会话 | btw 面板（旧） |
+|---|---|---|
+| 输入框高 | 26px | **51.6px** |
+| 发送按钮高 | 32px | **67.6px** |
+
+两个面板并排时，同一个「输入 + 发送」一边矮一半一边高两倍，像是两个
+不同的产品。
+
+**三个原因叠在一起**
+
+1. `min-height: 56px` —— 直接写死的下限
+2. `rows=2` —— Element 的 `calcTextareaHeight` 拿 `rows` 算 min-height，
+   写在**行内样式**上，样式表里的 `min-height` 压不住它
+3. `height: 100%` + 按钮也是 `height: 100%` —— 格子有多高按钮就有多高
+
+**为什么不能直接压 CSS**
+
+Element 的 `autosize` 是拿 **placeholder** 去量高度的：
+
+```html
+placeholder="问点什么…（Enter 发送，Shift+Enter 换行）"
+```
+
+侧边面板的输入框只有 ~130px 宽（440px 抽屉 − 按钮 − padding − 边距），
+这句话会**折成三行** —— 于是输入框天生就比一行高。实测最小高度 47px。
+
+**改法：换回原生 textarea**
+
+跟主会话的 `Composer.vue` 一样用原生 `<textarea>`，高度完全由我们的
+`autoSize()` 决定：
+
+```js
+function autoSize() {
+  const el = inputEl.value
+  if (!el) return
+  el.style.height = 'auto'          // 先归零, 内容变短时才能缩回去
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+}
+```
+
+快捷键提示（Enter 发送 / Shift+Enter 换行）从 placeholder 里**提出来**，
+放到输入框下面（`.btw-hints`）—— 跟主会话的 `.hints` 一样。放在
+placeholder 里会被 `scrollHeight` 量进去。
+
+**顺带修的**
+
+`main.css` 里当时还留着一整套全局的 `.btw-foot` / `.btw-input` /
+`.btw-send` 规则（Element 时代的写法），而组件的 scoped 样式里也有
+一份。两份同时存在，而**全局的那份赢了**（main.css 在 scoped 之后
+加载）。
+
+结果就是：改了组件里的 scoped 样式**一点用都没有** —— 输入框 47px、
+按钮 67.6px、提示文字跑到输入框右边、输入框只剩 133px 宽。
+
+跟 frontend.md 里记的「scoped 赢了，改 main.css 不生效」是同一个坑的
+反面：**全局赢了，改 scoped 不生效**。
+
+现在全局那套删掉了，真值统一在组件里，并有测试盯着
+（`tests/btw-panel.test.js` 的「单一真值来源」）。
+
 ## 一期没做的事
 
 - **btw 用主会话的模型**。切模型要重开面板才生效，因为 agent 实例在
