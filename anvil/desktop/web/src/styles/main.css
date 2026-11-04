@@ -346,24 +346,21 @@
 
   /* 对话气泡: 助手靠左, 用户靠右。
    *
-   * 用 ``row-reverse`` 而不是 ``margin-left: auto``: 这样头像、
-   * 名字、气泡的排列顺序全部自动镜像, 不用给每个子元素单独写
+   * 用 ``row-reverse`` 而不是 ``margin-left: auto``: 这样气泡、
+   * 名字的排列顺序全部自动镜像, 不用给每个子元素单独写
    * 右对齐规则 —— 以后加元素也不会漏。
+   *
+   * **没有头像**
+   * ============
+   *
+   * 以前左边有个 26px 的方块头像, 写着「你」或「A」。去掉了:
+   * 「你」是废话 (用户自己的消息谁都知道), 「A」看不出是什么,
+   * 而且它们承载的信息量是零, 却让每条消息左边空出 37px。
+   *
+   * 靠**位置**区分: 用户的靠右, 助手的靠左。
    */
   .msg { margin-bottom: 18px; display: flex; gap: 11px; }
   .msg.user { flex-direction: row-reverse; }
-  .avatar {
-    flex: 0 0 26px;
-    height: 26px;
-    border-radius: 6px;
-    display: grid;
-    place-items: center;
-    font-size: 13px;
-    background: var(--panel-2);
-    margin-top: 2px;
-  }
-  .avatar.user { background: var(--panel-3); }
-  .avatar.ai { background: rgba(91,156,248,.15); }
   .body { flex: 1; min-width: 0; }
   .who { font-size: 11.5px; color: var(--dim); margin-bottom: 3px; }
 

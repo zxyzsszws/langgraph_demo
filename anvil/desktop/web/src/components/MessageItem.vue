@@ -1,15 +1,39 @@
 <template>
   <!--
     DOM 结构必须和 styles/main.css 对齐:
-    .msg > (.avatar + .body > (.who + .text))
+    .msg > .body > (.who + .text)
+
     右侧对齐靠 .msg.user 的 flex-direction: row-reverse —— 加元素时
     镜像会自动生效, 不用给每个子元素写右对齐规则。
+
+    **没有头像**
+    ==============
+
+    以前左边有个 26px 的方块头像, 里面写「你」(用户) 或「A」(助手)。
+    去掉的理由:
+
+    1. **「你」是废话。** 用户自己的消息, 谁都知道是自己的 —— 还要
+       再标一遍, 是在替用户做阅读。
+    2. **「A」更糟。** 单个字母看不出是什么。而且助手气泡本来就有
+       「anvil」这个署名, 再配一个「A」是同一件事说两遍。
+    3. **占地方。** 每条消息左边空出 26px + 11px 间距, 长对话里
+       这些空白加起来很显眼, 而它们承载的信息量是零。
+
+    靠**位置**区分就够了: 用户的靠右 (row-reverse + 右对齐气泡),
+    助手的靠左。用户扫一眼位置就知道谁在说话。
   -->
   <div class="msg" :class="{ user: isUser, ai: !isUser }">
-    <div class="avatar" :class="isUser ? 'user' : 'ai'">{{ isUser ? '你' : 'A' }}</div>
     <div class="body">
       <div class="who">
-        <span>{{ who }}</span>
+        <!--
+          署名只给助手 —— 用户的「你」去掉了。
+
+          靠左右位置就能分清谁在说话 (用户的整行靠右), 用户自己的
+          消息再标一遍「你」是多余的。助手留着「anvil」是因为
+          长对话里需要一眼认出哪段是模型说的 —— 它没有位置暗示
+          (模型消息都是靠左的)。
+        -->
+        <span v-if="!isUser">{{ who }}</span>
         <!--
           时间只在有真实值时显示。早期会话没有时间戳（那时没记录），
           显示 1970 或空白都比分不清哪个更误导人。
@@ -60,7 +84,7 @@ const props = defineProps({
 })
 
 const isUser = computed(() => props.message.role === 'user')
-const who = computed(() => (isUser.value ? '你' : 'anvil'))
+const who = computed(() => 'anvil')
 
 const html = computed(() => (isUser.value ? '' : renderText(props.message.content)))
 

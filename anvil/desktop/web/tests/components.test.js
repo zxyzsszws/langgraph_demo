@@ -9,6 +9,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
+import fs from 'node:fs'
+import path from 'node:path'
 import MessageItem from '../src/components/MessageItem.vue'
 import ToolCard from '../src/components/ToolCard.vue'
 import SessionList from '../src/components/SessionList.vue'
@@ -69,6 +71,63 @@ describe('MessageItem', () => {
       },
     })
     expect(w.html()).not.toContain('onerror')
+  })
+
+  /**
+   * 去掉「你」和「A」标记。
+   *
+   * 以前每条消息左边有个 26px 的头像方块, 写着「你」(用户) 或
+   * 「A」(助手), 另外用户消息的署名也写着「你」。
+   *
+   * 去掉的理由:
+   * - 「你」是废话 —— 用户自己的消息谁都知道是自己的
+   * - 「A」看不出是什么, 而且助手本来就有「anvil」这个署名
+   * - 它们承载的信息量是零, 却让每条消息左边空出 37px
+   *
+   * 靠**位置**区分就够了: 用户的靠右, 助手的靠左。
+   */
+  it('没有头像方块', () => {
+    const w = mount(MessageItem, { props: { message: user('hi') } })
+    expect(w.find('.avatar').exists()).toBe(false)
+    expect(w.html()).not.toContain('avatar')
+  })
+
+  it('用户消息的署名里没有「你」', () => {
+    const w = mount(MessageItem, { props: { message: user('hi') } })
+    const who = w.find('.who')
+    expect(who.exists()).toBe(true)
+    expect(who.text()).not.toContain('你')
+    // 时间和复制按钮还在
+    expect(w.find('.copy-msg').exists()).toBe(true)
+  })
+
+  it('助手消息保留「anvil」署名', () => {
+    const w = mount(MessageItem, {
+      props: { message: { role: 'assistant', type: 'text', content: 'hi', streaming: false } },
+    })
+    expect(w.find('.who').text()).toContain('anvil')
+    expect(w.find('.who').text()).not.toContain('[A]')
+  })
+
+  it('整条消息里不出现 [A] 或 [你]', () => {
+    const u = mount(MessageItem, { props: { message: user('hi') } })
+    const a = mount(MessageItem, {
+      props: { message: { role: 'assistant', type: 'text', content: 'hi', streaming: false } },
+    })
+    for (const w of [u, a]) {
+      expect(w.text()).not.toContain('[A]')
+      expect(w.text()).not.toContain('[你]')
+    }
+  })
+
+  it('CSS 里不再有 .avatar 规则', () => {
+    // 头像的样式必须一起删掉 —— 留着就是一份「改了不生效」的死代码,
+    // 下次有人加元素会以为头像还在。
+    const css = fs.readFileSync(
+      path.resolve(__dirname, '..', 'src', 'styles', 'main.css'),
+      'utf8'
+    )
+    expect(css).not.toMatch(/\.avatar\b/)
   })
 })
 
