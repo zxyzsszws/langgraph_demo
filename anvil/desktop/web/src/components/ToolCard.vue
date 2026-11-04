@@ -54,6 +54,23 @@
       </template>
       <pre v-else-if="prettyJson" class="tcl-json">{{ prettyJson }}</pre>
       <template v-else>{{ bodyText }}</template>
+
+      <!--
+        子代理的对话在**独立线程**里 —— 卡片上这段只是最终报告的摘要。
+        想看它到底怎么做的, 得去子代理面板。
+
+        这个按钮只在「子代理跑过」时出现 —— 没跑完 (running) 时点进去
+        也没东西可看。
+      -->
+      <el-button
+        v-if="toolName === 'subagent' && result && !result.rejected"
+        size="small"
+        text
+        class="tcl-sub-open"
+        @click.stop="$emit('open-subagent')"
+      >
+        查看子代理对话
+      </el-button>
     </div>
   </div>
 </template>
@@ -64,6 +81,8 @@ import { computed, ref } from 'vue'
 const props = defineProps({
   message: { type: Object, required: true },
 })
+
+const emit = defineEmits(['open-subagent'])
 
 const open = ref(false)
 

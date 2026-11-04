@@ -250,6 +250,14 @@ DELETE /api/sessions/{thread_id}
 
 响应 `204`。不存在也返回 `204`（幂等）。
 
+**级联删除**：该会话的 **btw 线程**（`<id>#btw`）+ **所有子代理线程**
+（`<id>#sub-<run_id>`）+ 运行索引行一起清掉。
+
+> 不级联 = 假删除。删掉索引但留着 checkpoint，前端刷新后对话又回来了；
+> 而且那些线程会话列表里看不到、`/btw` 接口也访问不到，永远是孤儿。
+>
+> 目录本身不删。
+
 > 删除会同时清掉该 thread 的 checkpoint 状态。
 > 这是不可恢复操作，前端必须二次确认。
 
@@ -546,11 +554,16 @@ DELETE /api/workspaces/{workspace_id}
 
 响应 `204`，幂等。
 
-**删工作区不会删会话。** 绑定在它上面的会话会被解绑（`workspace_id`
-置空，回退到进程 cwd），会话本身、消息、checkpoint 全部保留。
+**级联删除**：该工作区下的**所有会话**一起删，每个会话再连带删掉自己的
+btw 线程和子代理线程。
 
-> 用户点"删除"时想的是"去掉这个目录"，不是"扔掉我的对话"。如果将来需要
-> 连会话一起删，那应该是另一个显式选项和另一个端点，不能是默认副作用。
+目录本身不删。
+
+> 旧行为是「只解绑会话」，**已推翻**。理由：确认框已经写明「下面 N 个会话
+> 会一并删除」，用户点确认就是授权；不级联会留下悬空会话（工作区没了但
+> 会话还在列表里，工具根目录已经退回进程 cwd）。
+>
+> 真正的防手滑手段是**归档** —— 它可恢复。见 `anvil/docs/workspace.md`。
 
 ### 4b.5 绑定
 
@@ -573,6 +586,57 @@ PATCH /api/sessions/{thread_id}
 | `POST /api/workspaces` | `ApiService.create_workspace()` | `create_workspace(path, name)` |
 | `PATCH /api/workspaces/{id}` | `rename_workspace()` | `rename_workspace(id, name)` |
 | `DELETE /api/workspaces/{id}` | `delete_workspace()` | `delete_workspace(id)`（连带解绑）|
+
+### 4b.7 子代理接口
+
+子代理的对话在**独立线程**里（`<父id>#sub-<run_id>`），主会话只拿到最终报告。
+这两个端点让前端能单独展示它。
+
+```http
+GET /api/sessions/{thread_id}/subagents
+```
+
+响应 `200`：
+
+```jsonc
+{
+  "subagents": [
+    {
+      "run_id": "20261104-c529",
+      "agent": "counter",
+      "parent_id": "20261104-dae1",
+      "thread_id": "20261104-dae1#sub-20261104-c529",
+      "status": "ok",              // ok | partial | blocked | error
+      "created_at": 1793789872.42,
+      "updated_at": 1793789872.42,
+      "summary": "**50**\n\nStatus: ok"   // 子代理的最后一条模型输出
+    }
+  ]
+}
+```
+
+```http
+GET /api/sessions/{thread_id}/subagents/{run_id}/messages
+```
+
+响应 `200`，消息数组（与 `GET /api/sessions/{id}/messages` 同构）：
+
+```jsonc
+{
+  "run_id": "20261104-c529",
+  "messages": [
+    { "id": "msg-0", "role": "user", "type": "text", "content": "Add up 17, 25 and 8." },
+    { "id": "msg-1", "role": "assistant", "type": "text", "content": "The total is 50." }
+  ]
+}
+```
+
+找不到的 `run_id` 返回**空列表**而不是 `404` —— 「这个子代理没留下对话」
+是正常情况（CLI 同步路径不落盘）。
+
+会话不存在返回 `404`。
+
+> 删会话时，这些线程会跟着一起删（级联）。见 `anvil/docs/subagents.md`。
 | `PATCH /api/sessions/{id}` | `bind_workspace()` | `set_session_workspace()` |
 
 工具根目录由 `AgentRunner.cwd_for(workspace_id)` 解析，执行期通过

@@ -33,7 +33,7 @@ be relocated as a whole.
 
 ## Common commands
 
-1. Run anvil tests: `pytest tests/ -q` (792 tests)
+1. Run anvil tests: `pytest tests/ -q` (809 tests)
 2. Run report tests: `pytest report_agent/tests/ -q` (50 tests)
 3. Run the agent: `python -m anvil "your question"`
 4. Read-only exploration: `python -m anvil --plan "your question"`

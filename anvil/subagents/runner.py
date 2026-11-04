@@ -262,6 +262,13 @@ class SubagentRunner:
         state = BudgetState(budget=self.budget)
         started = time.monotonic()
 
+        # 记一笔 —— 删父会话时要靠它找到这个子代理的 checkpoint 线程。
+        #
+        # 不记的话, 级联删除就只能靠前缀扫描 (``<父id>#sub-``) 猜, 而
+        # 猜意味着可能误伤。没有 store 时 (CLI 同步路径) 记不了 ——
+        # 那条路径本来也不落盘。
+        self._record_run(run_id, definition, parent_thread_id, thread_id, "running")
+
         identity = build_identity(definition)
         task_text = build_task(definition, task, context)
 
@@ -291,7 +298,38 @@ class SubagentRunner:
             )
 
         result = self._build_result(run_id, definition, started, messages, state)
+        self._record_run(
+            run_id, definition, parent_thread_id, thread_id, str(result.status)
+        )
         return result
+
+    def _record_run(
+        self,
+        run_id: str,
+        definition: SubagentDefinition,
+        parent_thread_id: str,
+        thread_id: str,
+        status: str,
+    ) -> None:
+        """把一次子代理运行记进索引表。
+
+        失败只忽略 —— 索引表是**辅助**信息, 它的作用是让级联删除能精确
+        找到子代理线程。记不上时级联删除会退回到前缀扫描, 仍然能工作
+        (只是慢一点、可能多删一点)。所以它不该让子代理运行失败。
+        """
+        store = self.store
+        if store is None:
+            return
+        try:
+            store.record_subagent_run(
+                run_id=run_id,
+                agent=definition.name,
+                parent_id=parent_thread_id or "",
+                thread_id=thread_id,
+                status=status,
+            )
+        except Exception:  # noqa: BLE001 - 索引失败不该让子代理失败
+            pass
 
     async def _execute(
         self,

@@ -94,10 +94,15 @@ class WorkspaceService:
         return WorkspaceOut.from_info(info, 0)
 
     def delete(self, workspace_id: str) -> None:
-        """Delete a workspace and unbind its sessions.
+        """Delete a workspace **row** and unbind whatever is left.
 
-        Idempotent: deleting an unknown id is not an error, because the UI
-        may race with another tab.
+        幂等: 删一个不存在的 id 不报错 —— UI 可能跟另一个标签页竞争。
+
+        注意: 这个方法**不删会话**。级联删除在
+        :meth:`anvil.api.service.ApiService.delete_workspace` 里做 ——
+        因为它还要 evict 缓存里的 agent 实例, 那是存储层管不到的事。
+
+        直接调这个方法只删工作区记录, 会话会被解绑 (workspace_id 置空)。
         """
         self.store.delete_workspace(workspace_id)
 

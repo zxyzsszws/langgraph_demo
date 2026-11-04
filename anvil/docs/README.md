@@ -159,7 +159,9 @@ pi coding agent 1.2.0 的 context 注入与斜杠命令实现。
   `ContextVar` + 执行期作用域（`agent.tool_scope()`）
 - 区间存的是 **checkpointer 原生数组下标**，不是 UI 序号：UI 会过滤
   `<system-reminder>`，序号会平移，用 UI 序号存的边界会指向错误的消息
-- 删除 workspace **不删会话**，只解绑
+- 删除 workspace **级联删掉它下面的会话**（旧结论「只解绑」已推翻）——
+  确认框已经写明会一起删，用户点了确认就是授权；不级联会留下悬空会话
+  （工作区没了但会话还在列表里，工具根目录已经退回进程 cwd）
 - 切换 workspace 会让 `<cwd>` 段变，**打破该会话的缓存前缀** —— 这是
   必要代价，不能让 `<cwd>` 保持不变
 
@@ -263,6 +265,10 @@ pi coding agent 1.2.0 的 context 注入与斜杠命令实现。
 | `_token_real.py` | 真实会话的 token 分布 |
 | `_where_are_messages.py` | 消息存储位置与 system message 归属 |
 | `_settings_priority.py` | settings.json 三层优先级与容错分支 |
+| `_verify_reasoning_invariants.py` | 思考过程不变式（3 条） |
+| `_verify_subagent_invariants.py` | 子代理不变式（15 条） |
+| `_verify_cascade_invariants.py` | 级联删除与子代理展示不变式（8 条） |
+| `_verify_subagent_panel.mjs` | 子代理面板前端不变式（5 条） |
 
 运行前需要本地代理可用（`http://127.0.0.1:3065/v1`）。
 

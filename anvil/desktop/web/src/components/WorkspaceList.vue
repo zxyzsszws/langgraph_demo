@@ -91,7 +91,7 @@
                 text
                 size="small"
                 class="ws-del"
-                title="删除工作区（会话保留）"
+                title="删除工作区（下面的会话会一并删除）"
                 @click.stop="$emit('remove', w.workspace_id)"
               >
                 ✕

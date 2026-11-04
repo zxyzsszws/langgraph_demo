@@ -91,4 +91,55 @@ describe('subagent 工具卡片', () => {
     expect(body.find('strong').exists()).toBe(false)
     expect(body.text()).toContain('**not bold**')
   })
+
+  it('展开后有「查看子代理对话」入口', async () => {
+    const w = mount(ToolCard, {
+      props: { message: subCard({ agent: 'counter', task: 'x' }) },
+    })
+    await w.find('.tool-head').trigger('click')
+    const btn = w.find('.tcl-sub-open')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('查看子代理对话')
+  })
+
+  it('点入口发出 open-subagent 事件', async () => {
+    const w = mount(ToolCard, {
+      props: { message: subCard({ agent: 'counter', task: 'x' }) },
+    })
+    await w.find('.tool-head').trigger('click')
+    await w.find('.tcl-sub-open').trigger('click')
+    expect(w.emitted('open-subagent')).toBeTruthy()
+  })
+
+  it('被护栏拦下的子代理不给入口 —— 没跑完, 没东西可看', async () => {
+    const w = mount(ToolCard, {
+      props: {
+        message: {
+          role: 'assistant',
+          type: 'tool_call',
+          content: '',
+          tool: { name: 'subagent', args: { agent: 'counter' }, call_id: 'c1' },
+          toolResult: { call_id: 'c1', ok: false, rejected: true, content: 'denied' },
+        },
+      },
+    })
+    await w.find('.tool-head').trigger('click')
+    expect(w.find('.tcl-sub-open').exists()).toBe(false)
+  })
+
+  it('不是子代理的工具不给入口', async () => {
+    const w = mount(ToolCard, {
+      props: {
+        message: {
+          role: 'assistant',
+          type: 'tool_call',
+          content: '',
+          tool: { name: 'read', args: { path: 'a.txt' }, call_id: 'c1' },
+          toolResult: { call_id: 'c1', ok: true, content: 'hello' },
+        },
+      },
+    })
+    await w.find('.tool-head').trigger('click')
+    expect(w.find('.tcl-sub-open').exists()).toBe(false)
+  })
 })

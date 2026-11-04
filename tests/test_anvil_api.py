@@ -115,6 +115,94 @@ def test_delete_session_is_idempotent(svc, ws):
     assert svc.list_sessions() == []
 
 
+# ---------------------------------------------------------------- 级联删除
+def _seed_thread(store, thread_id: str) -> None:
+    """往 checkpoint 表里塞一个线程 (不依赖模型, 不跑图)。"""
+    import json
+
+    store.checkpointer()  # 表是懒建的
+    store.conn.execute(
+        "INSERT INTO checkpoints "
+        "(thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, "
+        "type, checkpoint, metadata) "
+        "VALUES (?, '', ?, NULL, 'json', ?, ?)",
+        (
+            thread_id,
+            "chk-seed",
+            json.dumps({"messages": ["hi"]}),
+            json.dumps({"source": "seed", "step": 0}),
+        ),
+    )
+    store.conn.commit()
+
+
+def _thread_ids(store) -> list[str]:
+    rows = store.conn.execute("SELECT DISTINCT thread_id FROM checkpoints").fetchall()
+    return sorted(r[0] for r in rows)
+
+
+def test_delete_session_cascades_to_btw(svc, ws):
+    """删会话 → ``#btw`` 线程也删掉。
+
+    不级联的话 ``#btw`` 会变成孤儿: 会话列表里看不到, ``/btw`` 接口
+    又先校验主会话存在 —— 永远访问不到, 但磁盘一直占着。
+    """
+    s = svc.create_session(workspace_id=ws)
+    _seed_thread(svc.store, s.thread_id)
+    _seed_thread(svc.store, f"{s.thread_id}#btw")
+
+    svc.delete_session(s.thread_id)
+
+    assert _thread_ids(svc.store) == []
+
+
+def test_delete_session_cascades_to_subagents(svc, ws):
+    """删会话 → 它派过的子代理线程也删掉。"""
+    s = svc.create_session(workspace_id=ws)
+    sub_tid = f"{s.thread_id}#sub-20261104-abcd"
+    _seed_thread(svc.store, s.thread_id)
+    _seed_thread(svc.store, sub_tid)
+    svc.store.record_subagent_run(
+        run_id="20261104-abcd",
+        agent="counter",
+        parent_id=s.thread_id,
+        thread_id=sub_tid,
+        status="ok",
+    )
+
+    svc.delete_session(s.thread_id)
+
+    assert _thread_ids(svc.store) == []
+    assert svc.store.subagent_runs_for(s.thread_id) == []
+
+
+def test_delete_session_does_not_touch_other_sessions(svc, ws):
+    """删 A 会话不能碰到 B 会话的线程 —— 线程 ID 前缀相近也要分清。"""
+    s1 = svc.create_session(workspace_id=ws)
+    s2 = svc.create_session(workspace_id=ws)
+    _seed_thread(svc.store, s1.thread_id)
+    _seed_thread(svc.store, f"{s1.thread_id}#btw")
+    _seed_thread(svc.store, s2.thread_id)
+    _seed_thread(svc.store, f"{s2.thread_id}#btw")
+
+    svc.delete_session(s1.thread_id)
+
+    assert _thread_ids(svc.store) == sorted(
+        [s2.thread_id, f"{s2.thread_id}#btw"]
+    )
+
+
+def test_delete_session_returns_cascade_stats(svc, ws):
+    s = svc.create_session(workspace_id=ws)
+    _seed_thread(svc.store, s.thread_id)
+    _seed_thread(svc.store, f"{s.thread_id}#btw")
+
+    stats = svc.delete_session(s.thread_id)
+
+    assert stats["btw"] == 1
+    assert stats["threads"] >= 1
+
+
 def test_delete_evicts_agent_cache(svc, ws):
     import anyio
 

@@ -14,12 +14,46 @@ UI 会过滤掉 ``<system-reminder>`` 那一行，序号会平移 —— 用 UI 
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
 
 from anvil.api import ApiService
+from anvil.api.errors import ApiError
 from anvil.store import SessionStore
+
+
+# ---------------------------------------------------------------- 辅助
+def _seed_thread(store: SessionStore, thread_id: str) -> None:
+    """往 checkpoint 表里塞一个线程。
+
+    直接写表比走图快得多, 而且不依赖模型。列名跟着 LangGraph 的
+    ``SqliteSaver`` 走 —— 它改列名时这个测试会直接报错, 而不是静默
+    插失败。
+    """
+    # checkpointer 的表是**懒建**的 —— 没跑过图就没有 checkpoints 表。
+    store.checkpointer()
+    conn = store.conn
+    conn.execute(
+        "INSERT INTO checkpoints "
+        "(thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, "
+        "type, checkpoint, metadata) "
+        "VALUES (?, '', ?, NULL, 'json', ?, ?)",
+        (
+            thread_id,
+            "chk-seed",
+            json.dumps({"messages": ["hi"]}),
+            json.dumps({"source": "seed", "step": 0}),
+        ),
+    )
+    conn.commit()
+
+
+def _thread_ids(store: SessionStore) -> list[str]:
+    """库里现存的所有 checkpoint 线程。"""
+    rows = store.conn.execute("SELECT DISTINCT thread_id FROM checkpoints").fetchall()
+    return sorted(r[0] for r in rows)
 
 
 # ---------------------------------------------------------------- 夹具
@@ -202,16 +236,37 @@ def test_sessions_in_workspace(svc, dirs):
 
 
 # ---------------------------------------------------------------- 删除语义
-def test_delete_workspace_keeps_sessions(svc, dirs):
-    """删工作区不该顺手删掉会话 —— 用户点删除时想的是"去掉这个目录"。"""
+def test_delete_workspace_cascades_to_sessions(svc, dirs):
+    """删工作区**连带删掉**它下面的会话。
+
+    为什么不留: 确认框已经写明「N 个会话会一并删除」, 用户点了确认。
+    留着它们会变成悬空会话 —— 工作区没了, 但会话还在列表里, 用户不知道
+    它们已经「改了家」(cwd 退回进程目录)。
+    """
     a, _ = dirs
     w = svc.create_workspace(str(a))
     s = svc.create_session(workspace_id=w.workspace_id)
 
     svc.delete_workspace(w.workspace_id)
 
-    assert svc.get_session(s.thread_id) is not None
-    assert svc.get_session(s.thread_id).workspace_id == ""
+    with pytest.raises(ApiError):
+        svc.get_session(s.thread_id)
+    assert [x.thread_id for x in svc.list_sessions(include_archived=True)] == []
+
+
+def test_delete_workspace_only_touches_its_own_sessions(svc, dirs):
+    """删 A 工作区不能碰到 B 工作区的会话。"""
+    a, b = dirs
+    wa = svc.create_workspace(str(a))
+    wb = svc.create_workspace(str(b))
+    sa = svc.create_session(workspace_id=wa.workspace_id)
+    sb = svc.create_session(workspace_id=wb.workspace_id)
+
+    svc.delete_workspace(wa.workspace_id)
+
+    with pytest.raises(ApiError):
+        svc.get_session(sa.thread_id)
+    assert svc.get_session(sb.thread_id) is not None
 
 
 def test_delete_workspace_is_idempotent(svc, dirs):
@@ -222,13 +277,26 @@ def test_delete_workspace_is_idempotent(svc, dirs):
     assert svc.list_workspaces() == []
 
 
-def test_deleted_workspace_does_not_break_session(svc, dirs):
-    """绑着但已被删的 workspace：cwd 退回默认，不该让会话失效。"""
+def test_delete_workspace_cascades_to_btw_and_subagents(svc, dirs):
+    """删工作区 → 会话没了 → 会话的 btw / subagent 线程也没了。"""
     a, _ = dirs
     w = svc.create_workspace(str(a))
     s = svc.create_session(workspace_id=w.workspace_id)
+
+    _seed_thread(svc.store, f"{s.thread_id}#btw")
+    _seed_thread(svc.store, f"{s.thread_id}#sub-20261104-abcd")
+    svc.store.record_subagent_run(
+        run_id="20261104-abcd",
+        agent="counter",
+        parent_id=s.thread_id,
+        thread_id=f"{s.thread_id}#sub-20261104-abcd",
+        status="ok",
+    )
+
     svc.delete_workspace(w.workspace_id)
-    assert svc.runner.cwd_for("") == svc.runner.cwd
+
+    assert _thread_ids(svc.store) == []
+    assert svc.store.subagent_runs_for(s.thread_id) == []
 
 
 # ---------------------------------------------------------------- 工具真的换了目录

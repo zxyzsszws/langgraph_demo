@@ -55,7 +55,11 @@
             的坑: 想当然的 ``v-else`` 会把"不认识的"当成"普通消息"。
           -->
           <template v-for="m in messages" :key="m.id">
-            <ToolCard v-if="m.type === 'tool_call'" :message="m" />
+            <ToolCard
+              v-if="m.type === 'tool_call'"
+              :message="m"
+              @open-subagent="openSubagents"
+            />
             <MessageItem
               v-else-if="m.type !== 'tool_result'"
               :message="m"
@@ -113,6 +117,17 @@
       @clear="btwClear"
     />
 
+    <SubagentPanel
+      :visible="subagentVisible"
+      :runs="subagentRuns"
+      :detail="subagentDetail"
+      :detail-id="subagentDetailId"
+      :loading-id="subagentLoadingId"
+      @close="subagentVisible = false"
+      @refresh="loadSubagentRuns"
+      @load="loadSubagentDetail"
+    />
+
     <!--
       提示条挂在 body 上 (teleport), 所以放在 .shell 外面也无所谓 ——
       fixed 定位本来就相对视口。
@@ -136,6 +151,7 @@ import Composer from './components/Composer.vue'
 import ContextPanel from './components/ContextPanel.vue'
 import DirectoryPicker from './components/DirectoryPicker.vue'
 import MessageItem from './components/MessageItem.vue'
+import SubagentPanel from './components/SubagentPanel.vue'
 import ToastHost from './components/ToastHost.vue'
 import TopBar from './components/TopBar.vue'
 import ToolCard from './components/ToolCard.vue'
@@ -193,8 +209,19 @@ const {
   onAppend: (force) => scrollBottom(force),
   // 主对话的提示飘到屏幕上方, 不插在聊天流里。
   onNote: (text, isError) => pushToast(text, isError),
+  // 子代理跑完 → 刷新运行列表。
+  //
+  // 开始时刷新一次 (跑之前列表里还没有这次 run), 结束时再刷一次
+  // (状态从「运行中」变成实际 verdict)。
+  onToolStart: (d) => {
+    if (d?.name === 'subagent') loadSubagentRuns()
+  },
+  onToolEnd: (d) => {
+    if (d?.name === 'subagent') loadSubagentRuns()
+  },
   onDone: () => {
     loadSessions()
+    loadSubagentRuns()
   },
 })
 
@@ -222,6 +249,61 @@ const {
 })
 
 const btwVisible = ref(false)
+
+/**
+ * 子代理面板的状态。
+ *
+ * 与 btw 面板**完全分开** —— 子代理的对话是另一棵树 (每个 run 一个
+ * 独立线程), 混在一起就分不清哪句话是谁说的。
+ */
+const subagentVisible = ref(false)
+const subagentRuns = ref([])
+const subagentDetail = ref([])
+const subagentDetailId = ref('')
+const subagentLoadingId = ref('')
+
+/** 拉会话派过的子代理清单。 */
+async function loadSubagentRuns() {
+  if (!threadId.value) {
+    subagentRuns.value = []
+    return
+  }
+  try {
+    const data = await api.get(`/api/sessions/${threadId.value}/subagents`)
+    subagentRuns.value = data.subagents || []
+  } catch {
+    // 拉不到就显示空 —— 不该因为后端不支持而报个错
+    subagentRuns.value = []
+  }
+}
+
+/** 拉某个子代理 run 的完整对话。 */
+async function loadSubagentDetail(runId) {
+  if (!threadId.value || !runId) return
+  subagentLoadingId.value = runId
+  try {
+    const data = await api.get(
+      `/api/sessions/${threadId.value}/subagents/${runId}/messages`
+    )
+    subagentDetail.value = data.messages || []
+    subagentDetailId.value = runId
+  } catch {
+    subagentDetail.value = []
+    subagentDetailId.value = runId
+  } finally {
+    subagentLoadingId.value = ''
+  }
+}
+
+/** 打开子代理面板。 */
+async function openSubagents() {
+  if (!threadId.value) {
+    addNote('还没有会话', true)
+    return
+  }
+  subagentVisible.value = true
+  await loadSubagentRuns()
+}
 
 async function openBtw() {
   if (!threadId.value) {
@@ -389,8 +471,13 @@ async function openSession(id) {
   clear()
   // 上一会话的提示条不能留着 —— 切走了还飘着「模型已切到 X」会误导。
   clearToasts()
+  // 子代理面板也要跟着切 —— 否则展开的是上一个会话的子代理对话。
+  subagentRuns.value = []
+  subagentDetail.value = []
+  subagentDetailId.value = ''
   try {
     await loadHistory(id)
+    await loadSubagentRuns()
     await nextTick()
     scrollBottom(true)
   } catch (e) {
@@ -414,9 +501,12 @@ async function removeSession(id) {
   // 删除会连 checkpoint 一起清 —— 必须二次确认。
   // 用自定义弹窗而不是原生 confirm: 后者阻塞整个页面, 正在跑的
   // SSE 流也会跟着卡住。
+  //
+  // 确认框要说清楚**级联**范围: 会话 + 它的旁路问答 + 它派过的子代理
+  // 对话。少说一条, 用户就以为只删了眼前这一段。
   const ok = await askConfirm({
     title: '删除会话',
-    message: `「${name}」的消息会一并清除，无法恢复。`,
+    message: `「${name}」的消息会一并清除，无法恢复。旁路问答和这个会话派出的子代理对话也会一起删掉。`,
     confirmText: '删除',
     danger: true,
   })
@@ -435,6 +525,11 @@ async function removeSession(id) {
         /* ignore */
       }
       clear()
+      // 旁路面板和子代理面板也属于这个会话 —— 不清的话, 它们会显示
+      // 已经不存在的数据 (刷新后才消失)。
+      btwMessages.value.length = 0
+      subagentRuns.value = []
+      subagentVisible.value = false
     }
   } catch (e) {
     addNote('删除失败: ' + e.message, true)
@@ -552,8 +647,12 @@ async function addWorkspace(path) {
 async function removeWorkspace(id) {
   const ws = workspaces.value.find((w) => w.workspace_id === id)
   const count = sessions.value.filter((x) => x.workspace_id === id).length
+  // 级联删除: 工作区没了, 里面的会话也一起没。
+  //
+  // 确认框必须说清楚 —— 用户以为只是「从列表里去掉一个目录」,
+  // 结果对话全没了, 那是数据损失而不是惊喜。
   const hint = count
-    ? `下面 ${count} 个会话会失去目录绑定，需要重新绑定后才能继续使用。`
+    ? `下面 ${count} 个会话会一并删除（连同它们的旁路问答和子代理对话），无法恢复。`
     : '这个工作区下没有会话。'
   const ok = await askConfirm({
     title: '删除工作区',
@@ -566,6 +665,19 @@ async function removeWorkspace(id) {
     await api.del(`/api/workspaces/${id}`)
     workspaces.value = workspaces.value.filter((w) => w.workspace_id !== id)
     await loadSessions()
+    // 当前会话可能刚被级联删掉了 —— 界面不能还停在一个不存在的会话上。
+    if (threadId.value && !sessions.value.some((x) => x.thread_id === threadId.value)) {
+      threadId.value = ''
+      try {
+        localStorage.removeItem(STORAGE_KEY)
+      } catch {
+        /* ignore */
+      }
+      clear()
+      btwMessages.value.length = 0
+      subagentRuns.value = []
+      subagentVisible.value = false
+    }
   } catch (e) {
     addNote('删除工作区失败: ' + e.message, true)
   }
@@ -605,6 +717,18 @@ async function onCommand(line) {
       return
     }
     await openBtw()
+    return
+  }
+
+  // /subagent-runs —— 打开子代理**运行记录**面板。
+  //
+  // 名字故意跟 /subagents 区分开:
+  // - ``/subagents``  列出**可用的**子代理定义 (有哪些能派)
+  // - ``/subagent-runs`` 列出**已派过的** (这个会话里跑过什么)
+  //
+  // 两个概念混在一个命令里, 用户每次都要猜现在是哪个意思。
+  if (/^\/subagent-runs(?:[\s]|$)/.test(cmd)) {
+    await openSubagents()
     return
   }
 

@@ -442,7 +442,9 @@ GOOD  子代理的权限被真正收窄
 | `anvil/subagents/budget.py` | 预算 (工具 / 令牌 / 墙钟 / 深度 / 并发) |
 | `anvil/subagents/runner.py` | 建实例、跑图、收结果 |
 | `anvil/tools/subagent.py` | `subagent` 工具 + `SubagentContext` |
-| `anvil/commands/subagents.py` | `/subagents` 命令 |
+| `anvil/commands/subagents.py` | `/subagents` 命令 (列**可用**定义) |
+| `anvil/api/cascade.py` | 级联删除 (工作区 → 会话 → btw / 子代理线程) |
+| `anvil/desktop/web/src/components/SubagentPanel.vue` | 子代理面板 (独立抽屉) |
 
 测试:
 
@@ -450,6 +452,7 @@ GOOD  子代理的权限被真正收窄
 |---|---|
 | `tests/test_anvil_subagents.py` | 解析、发现、prompt 恒定、预算、结果、深度、权限 |
 | `tests/test_anvil_subagent_e2e.py` | 端到端 (假模型)、verdict 解析、工具入口、并发 |
+| `tests/test_anvil_subagent_display.py` | 运行列表、完整对话、线程隔离、级联删除 |
 
 ---
 
@@ -461,15 +464,117 @@ GOOD  子代理的权限被真正收窄
 | 预算只统计不拦截 | 软阈值给提醒, 硬阈值改 verdict, 但**不**在工具调用处实时拦截 |
 | `skills` 字段未生效 | 目前只是记录, 没有自动把技能正文注入子代理 |
 | 子代理不继承主历史 | 想要共享得显式传 `context` |
-| 前端无专门卡片 | `subagent` 复用通用工具卡片, 显示「派给谁 + 干什么」 |
-| 没有 `/subagents` 的运行历史 | 只能看到当前有哪些定义, 看不到跑过什么 |
+| CLI 路径没有子代理运行索引 | 同步路径不落盘, 面板里看不到 CLI 跑过的子代理 |
 
 ---
 
-## 15. 相关文档
+## 15. 单独展示子代理的对话
+
+### 15.1 为什么需要单独一个面板
+
+父会话里只看到子代理的**最终报告** (一段文本)。子代理到底怎么想的、调了
+什么工具、中间改了主意没有 —— 全都看不到。
+
+这不是「锦上添花」: 子代理是**独立上下文**的, 它的推理过程对父会话不可见。
+用户想核对「这个结论是怎么来的」时, 主对话里查不到。
+
+但也不该塞进主对话:
+
+- 子代理的中间过程可能很长 (几十条工具调用), 塞进去会撑爆主对话
+- **「谁在说话」会变得无法辨认** —— 子代理的话不是父 agent 说的话
+
+所以做成**独立面板** (右侧抽屉), 像 `/btw` 面板那样: 用完就收起。
+
+### 15.2 两个命令, 两个概念
+
+| 命令 | 回答什么 | 去哪 |
+|---|---|---|
+| `/subagents` | 有哪些子代理**能派** | 定义清单 (来自 `.anvil/subagents/*.md`) |
+| `/subagent-runs` | 这个会话**派过**什么 | 运行历史 (来自 `anvil_subagent_runs`) |
+
+名字故意分开。两个概念混在一个命令里, 用户每次都要猜现在是哪个意思。
+
+### 15.3 数据在哪
+
+子代理的对话在**独立的 checkpoint 线程**里: ``<父id>#sub-<run_id>``。
+主会话只拿到工具返回值 (一段摘要)。
+
+```text
+父会话线程   20261104-xxxx
+子代理线程   20261104-xxxx#sub-20261104-yyyy    ← 对话在这
+```
+
+所以「读子代理的对话」= 读另一个线程。这跟 `/btw` 的 ``<id>#btw`` 是同一套机制。
+
+### 15.4 API
+
+| 端点 | 用途 |
+|---|---|
+| `GET /api/sessions/{id}/subagents` | 列出派过的子代理 (名字 / 状态 / 最终回答) |
+| `GET /api/sessions/{id}/subagents/{run_id}/messages` | 读某个子代理的完整对话 |
+
+找不到的 run 返回**空列表**而不是 404 —— 「这个子代理没留下对话」是正常情况
+(CLI 同步路径不落盘)。
+
+### 15.5 运行索引表
+
+``anvil_subagent_runs`` 记录每次派发: ``run_id`` / ``agent`` / ``parent_id`` /
+``thread_id`` / ``status`` / 时间戳。
+
+它的作用有两个:
+
+1. **级联删除**能精确找到子代理线程 (见 15.6)
+2. **面板**知道该显示哪些子代理
+
+记录失败只忽略 —— 它是**辅助**信息。记不上时级联删除会退回到前缀扫描
+(``<父id>#sub-``), 仍然能工作, 只是慢一点。
+
+### 15.6 级联删除
+
+```
+workspace
+  └── session
+        ├── btw 线程        (<session>#btw)
+        └── subagent 线程   (<session>#sub-<run_id>)
+```
+
+删中间那一层, 下面那层就成了**孤儿**: 会话列表里看不到, 没有任何接口能访问,
+但它一直占着磁盘。
+
+实测 (老版本): 删掉全部会话后, 库里还留着 8 个 ``#btw`` 线程共 80 个
+checkpoint, 没有任何入口能清理它们。
+
+现在的规则:
+
+| 删除 | 连带删除 |
+|---|---|
+| workspace | 该 workspace 下的**所有 session** (及其派生线程) |
+| session | 该 session 的 **btw 线程** + **所有 subagent 线程** |
+
+**只删索引是假删除** —— 前端刷新后对话又回来了。所以两层都要删:
+``anvil_sessions`` / ``anvil_subagent_runs`` (索引) 与
+``writes`` / ``checkpoints`` / ``checkpoint_blobs`` (真相)。
+
+实现见 [`anvil/api/cascade.py`](../api/cascade.py)。
+
+### 15.7 展示上的两个决定
+
+**最终回答用 plain text, 不做 Markdown 渲染。** 它是**报告**, 可能带
+``STATUS: ok`` 这类结构化前缀, 渲染成标题反而怪。
+
+**Markdown 气泡不能加 ``white-space: pre-wrap``。** 渲染出来的是块级元素
+(``<p>``), pre-wrap 会把 HTML 源码里的换行当成真换行显示 —— 一句
+"Let me add them up." 会显示成三行, 气泡高度凭空多 22px。
+
+主对话的 ``.text.plain`` / ``.text.md`` 就是这么分的, 面板跟着同一套规则。
+
+---
+
+## 16. 相关文档
 
 - [subagents-design.md](subagents-design.md) —— 设计提案、市场调研、决策依据
 - [research/subagent-market-survey.md](research/subagent-market-survey.md) ——
   主流方案对比
 - [prompt-cache.md](prompt-cache.md) —— 缓存前缀与三层工具
 - [skills.md](skills.md) —— 同一套渐进式加载思路
+- [workspace.md](workspace.md) —— 工作区绑定与级联删除

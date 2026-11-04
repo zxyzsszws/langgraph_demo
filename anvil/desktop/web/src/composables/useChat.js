@@ -177,6 +177,7 @@ export function useChat(getThreadId, hooks) {
           },
           toolResult: null,
         })
+        hooks?.onToolStart?.(d)
         hooks?.onAppend?.()
         break
       }
@@ -199,6 +200,7 @@ export function useChat(getThreadId, hooks) {
         // 而最后一条现在是 tool_call 卡片 —— 这种不一致会让是否复用
         // 气泡取决于消息顺序, 表现时好时坏)。
         sealStreaming()
+        hooks?.onToolEnd?.(d)
         hooks?.onAppend?.()
         break
       }

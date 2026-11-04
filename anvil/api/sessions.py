@@ -156,14 +156,30 @@ class SessionService:
             raise not_found(f"会话不存在: {thread_id}")
         return self.get_session(thread_id)
 
-    def delete_session(self, thread_id: str) -> None:
-        """删除会话 (幂等)。
+    def delete_session(self, thread_id: str) -> dict:
+        """删除会话 (幂等), **并级联删掉它下面的所有东西**。
 
-        同时清掉 checkpointer 里的状态 —— 否则残留的 checkpoint
-        会让新会话读到旧消息。
+        级联范围: 该会话的 **btw 线程** + **所有 subagent 线程**。
+
+        为什么要级联
+        ============
+
+        会话派生出去的线程是**独立的 checkpoint 线程**:
+        ``<id>#btw`` 和 ``<id>#sub-<run_id>``。它们不在 ``anvil_sessions``
+        表里 —— 会话列表看不到它们, 也没有任何接口能访问。但它们**一直
+        占着磁盘**。
+
+        实测 (老版本): 删掉全部会话后, 库里还留着 8 个 ``#btw`` 线程共
+        80 个 checkpoint, 没有任何入口能清理它们。
+
+        不级联 = **假删除**: 索引没了, 数据还在。
+
+        Returns:
+            统计信息: ``{"threads": N, "btw": N, "subagents": N}``。
         """
-        self.store.delete(thread_id)
-        self._purge_checkpoints(thread_id)
+        from .cascade import purge_session
+
+        return purge_session(self.store, thread_id)
 
     def _purge_checkpoints(self, thread_id: str) -> None:
         """尽力删除该 thread 的 checkpoint 数据, **并级联删掉它的旁路线程**。
@@ -184,6 +200,9 @@ class SessionService:
         用**完整后缀匹配** ``'<id>#btw'`` 而不是 ``'<id>%'``:
         后者在 ``abc`` 和 ``abcd`` 同时存在时会误伤另一个会话。
         ``#`` 不是合法会话 ID 字符, 所以这个后缀是唯一的、不会撞。
+
+        注: 这个方法保留给**只清 checkpoint** 的场景 (比如 ``/btw
+        --clear``)。整会话删除走 :meth:`delete_session` → ``cascade``。
         """
         try:
             conn = self.store.conn

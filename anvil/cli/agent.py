@@ -51,6 +51,34 @@ from ..config import Settings, create_chat_model
 from ..store import SessionStore, new_thread_id
 
 
+def _subagent_context(cwd: str) -> object:
+    """构造 CLI 用的 :class:`SubagentContext`。
+
+    CLI 与 Web 走**同一个** ``subagent`` 工具, 所以上下文结构必须一致 ——
+    工具从 ``runtime.context`` 拿 runner / cwd / depth。
+
+    为什么 CLI 要自己造
+    =================
+
+    Web 路径的 ``ApiService`` 持有 :class:`AgentRunner`, 里面有
+    ``subagent_runner()`` (共享并发闸门) 和 ``cwd_for()``。CLI 没有那套
+    服务层, 所以这里直接建一个 :class:`SubagentRunner`。
+
+    不建的话, CLI 里的 ``subagent`` 工具会因为拿不到 context 而返回
+    「工具在此环境不可用」—— 用户在 CLI 里用子代理, 却没有任何提示说
+    ��什么用不了。
+
+    Args:
+        cwd: 子代理的工作目录 (CLI 只有一个, 就是进程 cwd)。
+    """
+    from ..subagents.runner import SubagentRunner
+    from ..tools.subagent import SubagentContext
+
+    settings = Settings()
+    runner = SubagentRunner(settings=settings, cwd=cwd, store=None)
+    return SubagentContext(runner=runner, cwd=cwd, depth=0)
+
+
 #: Git Bash (MSYS) 会把 ``/init`` 这种看起来像绝对路径的参数转成
 #: ``C:/Program Files/Git/init``。用这个模式把被误转的参数还原。
 #:
@@ -367,6 +395,11 @@ def _repl(
             result = agent.invoke(
                 payload,
                 config={"configurable": {"thread_id": tid}, "recursion_limit": 50},
+                # 子代理工具的运行时上下文 (runner / cwd / depth)。
+                #
+                # 不传的话, CLI 里的 ``subagent`` 工具会答「工具在此环境
+                # 不可用」—— 用户在 CLI 里用子代理, 却没有任何提示说为什么。
+                context=_subagent_context(os.getcwd()),
             )
         except KeyboardInterrupt:
             print("\n(已中断)")
@@ -548,6 +581,8 @@ def main() -> None:
             result = agent.invoke(
                 {"messages": [{"role": "user", "content": question}]},
                 config={"configurable": {"thread_id": tid}, "recursion_limit": 50},
+                # 见交互模式的同名调用 —— CLI 也要能派子代理。
+                context=_subagent_context(os.getcwd()),
             )
         except KeyboardInterrupt:
             print("\n(已中断)")

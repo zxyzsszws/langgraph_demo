@@ -141,6 +141,9 @@ def create_app(service: ApiService | None = None) -> FastAPI:
 
     @app.delete("/api/sessions/{thread_id}", status_code=204)
     async def delete_session(request: Request, thread_id: str):
+        # 级联: 会话 + 它的 btw 线程 + 所有 subagent 线程。
+        # 返回体是 204 (空), 所以统计信息不进响应 —— 前端不需要知道
+        # 删了多少, 只需要知道「删干净了」。
         api(request).delete_session(thread_id)
         return None
 
@@ -187,10 +190,10 @@ def create_app(service: ApiService | None = None) -> FastAPI:
 
     @app.delete("/api/workspaces/{workspace_id}", status_code=204)
     async def delete_workspace(request: Request, workspace_id: str):
-        """Delete a workspace and unbind its sessions.
+        """Delete a workspace **and every session inside it** (cascading).
 
-        The **sessions survive** -- they fall back to the process cwd. Only
-        the directory binding is removed.
+        Sessions go with it, and each session takes its own derived threads
+        (btw + subagents) along. Only the directory on disk is left alone.
         """
         api(request).delete_workspace(workspace_id)
         return None
@@ -318,6 +321,26 @@ def create_app(service: ApiService | None = None) -> FastAPI:
         # to_dict 而不是 model_dump: MessageOut 的 to_dict 会把 role/type
         # 转成字符串并与 /messages、/stream 的输出保持同一形状。
         return {"messages": [m.to_dict() for m in items]}
+
+    @app.get("/api/sessions/{thread_id}/subagents")
+    async def get_subagents(request: Request, thread_id: str):
+        """列出会话派过的子代理 (名字 / 状态 / 最终回答)。
+
+        子代理的对话在**独立线程**里 —— 主会话只看到最终报告。
+        这个接口让前端能单独展示子代理做了什么。
+        """
+        svc = api(request)
+        svc.sessions.get_session(thread_id)
+        runs = await svc.messages.subagent_runs(thread_id)
+        return {"subagents": runs}
+
+    @app.get("/api/sessions/{thread_id}/subagents/{run_id}/messages")
+    async def get_subagent_messages(request: Request, thread_id: str, run_id: str):
+        """读某个子代理运行的完整对话。"""
+        svc = api(request)
+        svc.sessions.get_session(thread_id)
+        items = await svc.messages.subagent_history(thread_id, run_id)
+        return {"run_id": run_id, "messages": [m.to_dict() for m in items]}
 
     @app.delete("/api/sessions/{thread_id}/btw")
     async def delete_btw(request: Request, thread_id: str):

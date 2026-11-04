@@ -246,6 +246,106 @@ class MessageService:
         raw = await self._raw_unchecked(thread_id)
         return self._convert(raw, await self._timestamps(thread_id, len(raw)))
 
+    # ---------------------------------------------------------------- 子代理
+    async def subagent_history(
+        self, thread_id: str, run_id: str = ""
+    ) -> list[MessageOut]:
+        """读某个子代理运行的完整对话。
+
+        子代理的对话在**独立的 checkpoint 线程**里
+        (``<父id>#sub-<run_id>``), 不在主会话里 —— 主会话只看到子代理的
+        **最终报告** (一段文本)。想看子代理到底怎么想的, 必须读它的
+        线程。
+
+        Args:
+            thread_id: 父会话 ID。
+            run_id: 子代理运行 ID。空串表示**最近一次**。
+
+        Returns:
+            消息列表 (与主会话的 ``/messages`` 同构)。
+
+        找不到时返回空列表 —— 而不是 404。因为「这个子代理没留下对话」
+        是正常情况 (CLI 同步路径不落盘)。
+        """
+        runs = self._subagent_runs(thread_id)
+        if not runs:
+            return []
+
+        target = runs[0]
+        if run_id:
+            for row in runs:
+                if row.get("run_id") == run_id:
+                    target = row
+                    break
+            else:
+                return []
+
+        sub_tid = target.get("thread_id") or ""
+        if not sub_tid:
+            return []
+        return await self._history_unchecked(sub_tid)
+
+    def _subagent_runs(self, thread_id: str) -> list[dict]:
+        """列出会话派过的子代理运行 (新 → 旧)。
+
+        读索引表 ``anvil_subagent_runs``。老版本没记这张表 —— 那时用
+        **前缀扫描** checkpoint 表兜底, 按 run_id 从线程 ID 反推。
+        """
+        try:
+            rows = self.store.subagent_runs_for(thread_id)
+        except Exception:  # noqa: BLE001 - 表可能不存在 (老库)
+            rows = []
+
+        if rows:
+            return rows
+
+        # 兜底: 从 checkpoint 表里找 ``<父id>#sub-<run_id>`` 形态的线程
+        try:
+            tids = self.store.thread_ids_with_prefix(f"{thread_id}#sub-")
+        except Exception:  # noqa: BLE001
+            tids = []
+
+        out = []
+        for tid in tids:
+            run_id = tid.split("#sub-", 1)[-1]
+            out.append(
+                {
+                    "run_id": run_id,
+                    "agent": "",
+                    "parent_id": thread_id,
+                    "thread_id": tid,
+                    "status": "",
+                    "created_at": 0.0,
+                    "updated_at": 0.0,
+                }
+            )
+        return out
+
+    async def subagent_runs(self, thread_id: str) -> list[dict]:
+        """列出会话派过的子代理运行 + 各自的最终结果。
+
+        给前端的「子代理」面板用: 每个子代理一行 —— 名字、状态、
+        最终回答。
+        """
+        out = []
+        for row in self._subagent_runs(thread_id):
+            item = dict(row)
+            sub_tid = item.get("thread_id") or ""
+            summary = ""
+            if sub_tid:
+                raw = await self._raw_unchecked(sub_tid)
+                # 子代理的最后一条模型输出 = 它的最终回答
+                for msg in reversed(raw):
+                    if type(msg).__name__ != "AIMessage":
+                        continue
+                    text = _content_to_text(msg.content).strip()
+                    if text:
+                        summary = text
+                        break
+            item["summary"] = summary
+            out.append(item)
+        return out
+
     async def _raw_unchecked(self, thread_id: str) -> list:
         """读任意 checkpoint 线程的**原始** LangChain 消息。
 

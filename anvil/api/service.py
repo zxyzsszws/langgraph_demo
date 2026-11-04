@@ -146,14 +146,21 @@ class ApiService:
     def rename_session(self, thread_id: str, title: str) -> SessionOut:
         return self.sessions.rename_session(thread_id, title)
 
-    def delete_session(self, thread_id: str) -> None:
+    def delete_session(self, thread_id: str) -> dict:
         """删除会话, 并清掉缓存的 agent 实例。
 
         不 evict 的话, 缓存里的图还持有旧 checkpointer 状态,
         如果带着同一个 thread_id 新建会话会读到脏数据。
+
+        **级联**: 会话 + 它的 btw 线程 + 所有 subagent 线程。
+        见 :mod:`anvil.api.cascade`。
+
+        Returns:
+            统计信息: ``{"threads": N, "btw": N, "subagents": N}``。
         """
-        self.sessions.delete_session(thread_id)
+        stats = self.sessions.delete_session(thread_id)
         self.runner.evict(thread_id)
+        return stats
 
     def set_model(self, thread_id: str, model: str) -> SessionOut:
         """换会话模型并清掉缓存的 agent 实例。
@@ -177,15 +184,44 @@ class ApiService:
     def create_workspace(self, path: str, name: str = "") -> WorkspaceOut:
         return self.workspaces.create(path, name)
 
-    def delete_workspace(self, workspace_id: str) -> None:
-        """删除 workspace 并解绑会话。
+    def delete_workspace(self, workspace_id: str) -> dict:
+        """删除 workspace **及其下的所有会话** (级联)。
+
+        会话会连带删掉它们自己的派生线程 (btw + 子代理) —— 见
+        :mod:`anvil.api.cascade`。
 
         必须 evict 绑定过它的会话 —— 那些 agent 实例的 cwd 指向已删目录,
         继续跑会往不存在的地方写文件。
+
+        Returns:
+            统计信息: ``{"sessions": N, "threads": N, "btw": N, "subagents": N}``。
+
+        为什么从「解绑」改成「级联删」
+        ==============================
+
+        老行为是「删工作区只解绑会话」, 理由是「破坏面太大」。但那个理由
+        站不住:
+
+        - 用户点删除时看到的确认框写着「下面的 N 个会话会一并删除」,
+          还点了确认 —— 那就是明确授权。
+        - 不级联的话, 会话变成**悬空**的: 工作区没了, 会话还在, 但工具
+          根目录已经没了 (退回进程 cwd)。用户看着列表里的会话, 不知道
+          它们已经「改了家」。
+
+        现在的规则是「确认框说清楚, 删就删干净」。
         """
-        for info in self.store.sessions_in_workspace(workspace_id):
+        from .cascade import purge_workspace
+
+        # 先收集 —— 删完就拿不到了
+        sessions = self.store.sessions_in_workspace(workspace_id)
+
+        # evict 必须在删除**之前**做: 实例还持有 workspace_id,
+        # 删完就查不到了。
+        for info in sessions:
             self.runner.evict(info.thread_id)
-        self.workspaces.delete(workspace_id)
+
+        stats = purge_workspace(self.store, workspace_id)
+        return stats
 
     def rename_workspace(self, workspace_id: str, name: str) -> WorkspaceOut:
         return self.workspaces.rename(workspace_id, name)
@@ -256,6 +292,14 @@ class ApiService:
     async def clear_btw(self, thread_id: str) -> dict:
         """清空旁路问答历史 (只删 ``#btw`` 线程)。"""
         return await self.messages.clear_btw(thread_id)
+
+    async def subagent_runs(self, thread_id: str) -> list[dict]:
+        """列出会话派过的子代理运行 (名字 / 状态 / 最终回答)。"""
+        return await self.messages.subagent_runs(thread_id)
+
+    async def subagent_history(self, thread_id: str, run_id: str = "") -> list:
+        """读某个子代理运行的完整对话。"""
+        return await self.messages.subagent_history(thread_id, run_id)
 
     async def context(
         self,

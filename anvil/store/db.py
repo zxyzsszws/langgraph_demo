@@ -277,6 +277,21 @@ class SessionStore:
                 created_at     REAL NOT NULL DEFAULT 0,
                 updated_at     REAL NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS anvil_subagent_runs (
+                run_id      TEXT PRIMARY KEY,
+                agent       TEXT NOT NULL DEFAULT '',
+                parent_id   TEXT NOT NULL DEFAULT '',
+                thread_id   TEXT NOT NULL DEFAULT '',
+                status      TEXT NOT NULL DEFAULT '',
+                created_at  REAL NOT NULL DEFAULT 0,
+                updated_at  REAL NOT NULL DEFAULT 0
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_subagent_runs_parent
+                ON anvil_subagent_runs(parent_id);
+            CREATE INDEX IF NOT EXISTS idx_subagent_runs_created
+                ON anvil_subagent_runs(created_at DESC);
             """
         )
         self._migrate(conn)
@@ -660,6 +675,10 @@ class SessionStore:
         绑在它上面的会话**不删**, 但会被解除绑定、回退到进程 cwd ——
         连带删除会话的破坏面太大, 用户点删除时想的是"去掉这个目录",
         不是"删掉我的对话"。
+
+        ⚠️ 这里**不**级联删会话。会话由 :meth:`anvil.api.service.ApiService
+        .delete_workspace` 在**服务层**级联 (它还要 evict agent 实例、
+        清 checkpoint)。存储层只管元数据 —— 它不知道 checkpoint 的存在。
         """
         self._write(
             "UPDATE anvil_sessions SET workspace_id = '' WHERE workspace_id = ?",
@@ -669,6 +688,124 @@ class SessionStore:
             "DELETE FROM anvil_workspaces WHERE workspace_id = ?", (workspace_id,)
         )
         return cur.rowcount > 0
+
+    # ---------------------------------------------------------------- 子代理
+    def record_subagent_run(
+        self,
+        run_id: str,
+        agent: str,
+        parent_id: str,
+        thread_id: str,
+        status: str = "",
+    ) -> None:
+        """记一次子代理运行。
+
+        为什么要这张表
+        =============
+
+        子代理的对话存在 **checkpointer 的独立线程**里
+        (``<父id>#sub-<run_id>``), 不在 ``anvil_sessions`` 里。没有这张
+        索引表, 就没人能回答两个问题:
+
+        - 「这个会话派过哪些子代理?」(展示用)
+        - 「删这个会话, 要连带删哪些 checkpoint 线程?」(级联删除用)
+
+        后者是**硬需求**: checkpoint 线程的 ID 是**推导**出来的
+        (``<父id>#sub-*``), 不查表就只能靠前缀匹配 —— 而前缀匹配会误伤
+        (``abc`` 和 ``abcd`` 同时存在时, ``abc#sub-`` 会命中 ``abcd#sub-``?
+        不会, 因为分隔符不同 —— 但 ``abc#sub-`` 与 ``abc#subagent`` 就说不清了)。
+
+        记在这里, 级联删除就能**精确**按 run_id 拼出线程 ID。
+        """
+        now = time.time()
+        self._write(
+            "INSERT OR REPLACE INTO anvil_subagent_runs"
+            " (run_id, agent, parent_id, thread_id, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (run_id, agent, parent_id, thread_id, status, now, now),
+        )
+
+    def subagent_runs_for(self, parent_id: str) -> list[dict]:
+        """某个父会话派过的所有子代理运行。"""
+        rows = self._read(
+            "SELECT run_id, agent, parent_id, thread_id, status, created_at,"
+            " updated_at FROM anvil_subagent_runs"
+            " WHERE parent_id = ? ORDER BY created_at DESC",
+            (parent_id,),
+        )
+        return [
+            {
+                "run_id": r[0],
+                "agent": r[1],
+                "parent_id": r[2],
+                "thread_id": r[3],
+                "status": r[4],
+                "created_at": r[5],
+                "updated_at": r[6],
+            }
+            for r in rows
+        ]
+
+    def delete_subagent_runs(self, parent_id: str) -> list[str]:
+        """删掉某个父会话的子代理运行记录, 返回被删的 thread_id 列表。
+
+        返回 thread_id 是为了让调用方能**连带清 checkpoint** ——
+        光删索引表, 对话还在库里, 那是假删除。
+        """
+        rows = self._read(
+            "SELECT thread_id FROM anvil_subagent_runs WHERE parent_id = ?",
+            (parent_id,),
+        )
+        threads = [r[0] for r in rows if r and r[0]]
+        self._write(
+            "DELETE FROM anvil_subagent_runs WHERE parent_id = ?", (parent_id,)
+        )
+        return threads
+
+    # ---------------------------------------------------------------- 线程清理
+    def delete_threads(self, thread_ids: list[str]) -> int:
+        """删掉若干 checkpoint 线程的全部数据。
+
+        删三张表: ``writes`` / ``checkpoints`` / ``checkpoint_blobs``。
+        少删一张就是**假删除** —— 前端刷新后对话又回来了。
+
+        Args:
+            thread_ids: 线程 ID 列表。空列表直接返回。
+
+        Returns:
+            实际删掉的线程数。
+        """
+        if not thread_ids:
+            return 0
+        removed = 0
+        for tid in thread_ids:
+            if not tid:
+                continue
+            hit = False
+            for table in ("writes", "checkpoints", "checkpoint_blobs"):
+                try:
+                    cur = self._write(
+                        f"DELETE FROM {table} WHERE thread_id = ?", (tid,)
+                    )
+                except Exception:  # noqa: BLE001 - 表可能不存在 (老版本 schema)
+                    continue
+                if cur.rowcount > 0:
+                    hit = True
+            if hit:
+                removed += 1
+        return removed
+
+    def thread_ids_with_prefix(self, prefix: str) -> list[str]:
+        """所有以 ``prefix`` 开头的 checkpoint 线程 ID。
+
+        用于**兜底**清理: 索引表可能缺行 (老版本没记), 但 checkpoint
+        还在。
+        """
+        rows = self._read(
+            "SELECT DISTINCT thread_id FROM checkpoints WHERE thread_id LIKE ?",
+            (f"{prefix}%",),
+        )
+        return [r[0] for r in rows if r and r[0]]
 
     def rename_workspace(self, workspace_id: str, name: str) -> bool:
         """改 workspace 名称 (路径不变)。"""

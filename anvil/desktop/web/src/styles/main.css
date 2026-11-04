@@ -1370,3 +1370,15 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/*
+  子代理卡片上的「查看子代理对话」入口。
+
+  位置在结果**下方**而不是标题上 —— 标题是工具名, 点它应该展开/收起;
+  而看子代理对话是另一个动作, 混在一起会误触。
+*/
+.tool-body .tcl-sub-open {
+  margin-top: 8px;
+  font-size: 12px;
+  align-self: flex-start;
+}
