@@ -147,8 +147,14 @@ export function useChat(getThreadId, hooks) {
         //
         // 分开存的两个理由: 前端要折叠它（和正文不同的展示），而且它
         // 不该参与"这条消息说了什么"的判断。
+        //
+        // 空 delta 直接跳过: 否则会凭空造出一个空气泡（内容空、思考也空）。
+        // 服务端已经过滤了空的, 但前端不该依赖这一点 —— 别的端也可能
+        // 发这个事件。
+        const delta = d.delta || ''
+        if (!delta) break
         const target = streamingTarget()
-        target.reasoning = (target.reasoning || '') + (d.delta || '')
+        target.reasoning = (target.reasoning || '') + delta
         hooks?.onAppend?.()
         break
       }

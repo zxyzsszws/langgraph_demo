@@ -121,3 +121,57 @@ describe('tool_result 不得进入 MessageItem', () => {
     expect(c.messages.value[0].toolResult.content).toBe('OUT')
   })
 })
+
+describe('thinking 事件', () => {
+  /**
+   * 思考过程挂在**同一条**气泡上, 不进 content。
+   *
+   * 为什么单独测: 之前这个路径完全没有测试覆盖, 而它恰好是
+   * 「回答过程中思考过程不完整 / 不显示」的直接来源 ——
+   * 服务端算差量算错了, 前端只是忠实地把错的显示出来。
+   */
+  it('thinking 累积到 reasoning, 不进 content', () => {
+    const c = setup()
+    feed(c, [
+      ev('thinking', { delta: 'part A ' }),
+      ev('thinking', { delta: 'part B' }),
+    ])
+    const texts = c.messages.value.filter((m) => m.type === 'text')
+    expect(texts.length).toBe(1)
+    expect(texts[0].reasoning).toBe('part A part B')
+    expect(texts[0].content).toBe('')
+  })
+
+  it('thinking 不影响正文气泡的内容', () => {
+    const c = setup()
+    feed(c, [
+      ev('thinking', { delta: 'thinking...' }),
+      ev('token', { delta: 'answer' }),
+    ])
+    const texts = c.messages.value.filter((m) => m.type === 'text')
+    expect(texts.length).toBe(1)
+    expect(texts[0].content).toBe('answer')
+    expect(texts[0].reasoning).toBe('thinking...')
+  })
+
+  it('工具调用后 thinking 挂到新的气泡上', () => {
+    // 工具卡片会把上一条正文气泡封口。之后模型继续思考 ——
+    // 那段思考属于**新**的气泡, 不能塞回已经封口的那条。
+    const c = setup()
+    feed(c, [
+      ev('thinking', { delta: 'before tool' }),
+      ev('tool_start', { call_id: 'c1', name: 'bash', args: {} }),
+      ev('thinking', { delta: 'after tool' }),
+    ])
+    const texts = c.messages.value.filter((m) => m.type === 'text')
+    expect(texts.length).toBe(2)
+    expect(texts[0].reasoning).toBe('before tool')
+    expect(texts[1].reasoning).toBe('after tool')
+  })
+
+  it('空 delta 不新建气泡', () => {
+    const c = setup()
+    feed(c, [ev('thinking', { delta: '' })])
+    expect(c.messages.value.length).toBe(0)
+  })
+})

@@ -90,24 +90,100 @@ payload = model._get_request_payload(msgs)
 （`test_not_sent_back`）—— 一旦上游开始透传未知键，thinking 就会悄悄
 变成 context 的一部分，不报错、只是变贵、还会越滚越大。
 
-## 流式增量的坑
+## 流式增量的坑（已推翻「按累积处理」）
 
-代理把**整段**思考放在第一个 chunk，后面全是空：
-
-```text
-reasoning 长度序列: [55, 0, 0, 0]
-```
-
-但别的代理可能逐 token 推，所以按累积处理。发 `thinking` 事件时要算差量：
+**已推翻**：早期实现假设 chunk 上的 `reasoning_content` 是**累积**的
+（每个 chunk 带从头到现在的全文），于是按差量发：
 
 ```python
 if full.startswith(prev_t) and len(full) > len(prev_t):
     yield Event.thinking(mid, full[len(prev_t):])
 ```
 
-`startswith` 不能省。只用长度比较的话，如果后续 chunk 复用同名字段装
-别的内容，切片会错位 —— 前端冒出半截乱码。实测踩到过一次（收到
-`"ystem"` 这种碎片）。
+**实测这个代理发的是增量** —— 每个 chunk 只带自己那一段：
+
+```text
+chunk 1: len=60  'The user asks in Chinese: ...'
+chunk 2: len=62  ' Simple answer.\n\nWait — is there a test angle? ...'
+chunk 3: len=61  ' "1. test 2. bash" is vague. ...'
+chunk 4: len=22  ' one sentence Chinese.'
+```
+
+第二个 chunk **不以**第一个开头 → `startswith` 守卫不成立 → **整段被
+丢弃**。只有第一段发得出去。
+
+### 用户看到的现象
+
+> 模型回答过程中展示的思考过程要么不完整、要么完全不显示；
+> 但刷新界面后，展示的思考过程却是完整的。
+
+因为两条路径完全独立：
+
+| 路径 | 怎么算 |
+| --- | --- |
+| 流式 | `ReasoningDelta` 逐块累加（**错**：前缀不成立就丢） |
+| 历史 | LangChain 把 chunk 合并成 `AIMessage`（对：`merge_dicts` 拼接） |
+
+浏览器实测（同一轮对话）：
+
+```text
+原实现  流式: 63 字   刷新后: 158 字   -> 内容相同: false
+修复后  流式: 75 字   刷新后:  75 字   -> 内容相同: true
+```
+
+### 为什么会误以为是累积型
+
+LangChain 的 chunk 合并（`merge_dicts`）对字符串是**拼接**：
+
+```python
+merged["reasoning_content"] += right_v
+```
+
+所以最终的 `AIMessage` 上是完整文本。看起来像「累积」，其实那是
+**合并之后**的形态，不是单个 chunk 的形态。
+
+两条路径的形态对照：
+
+```text
+单个 chunk:  增量   (只带自己那段)
+最终消息:    拼接   (merge_dicts 把所有 chunk 加起来)
+```
+
+搞混这两个就等于用错了算法。
+
+### `attach_reasoning` 里那个「累加」分支是无效的
+
+早期实现以为同一个 chunk 对象会被反复 `attach_reasoning`，所以写了
+「累加到同一个键上」的分支。但真实运行时里**每个 chunk 都是新对象、
+新 `additional_kwargs` dict** —— 那个分支从来没生效过。
+
+正是这个误解，让上层以为 chunk 上是累积形态，于是按差量算差量，
+把后面几段全丢了。
+
+现在 `attach_reasoning` 直接覆盖（每个 chunk 挂自己那段），拼接交给
+LangChain。
+
+### 累积型代理怎么办
+
+**不用管** —— 累积型在**历史路径上同样是错的**：
+
+```text
+累积型 chunk: ['A', 'AB', 'ABC']  -> 拼接后 'AABABC'   # 垃圾
+增量型 chunk: ['AAA', 'BBB', 'CCC'] -> 拼接后 'AAABBBCCC' # 正确
+```
+
+历史路径由 LangChain 的合并逻辑决定，改不了。要让累积型也正确，只能
+在**模型层**把累积值转成增量（需要知道每轮的 completion id），复杂度
+不该放到这里。
+
+实测这个代理是增量型，按增量处理即可。若将来换成累积型代理，症状会
+重新出现（流式重复显示 N 次），那时再在模型层做归一化。
+
+### 每个回合要独立的实例
+
+`ReasoningDelta` **每个 agent 回合**新建一个。老实现用
+`think_seen["send"]` 一个 key 存所有轮次已发的内容 —— 第二轮的 thinking
+会被当成「已经发过」而丢掉，表现为「只有第一轮有思考过程」。
 
 ## 事件与展示
 
@@ -145,12 +221,24 @@ thinking 按**纯文本**显示，不渲染 Markdown —— 思考过程里常�
 
 | 文件 | 职责 |
 | --- | --- |
-| `anvil/config/reasoning.py` | `StoringChatOpenAI` 两个钩子 + `reasoning_of()` |
+| `anvil/config/reasoning.py` | `StoringChatOpenAI` 两个钩子 + `reasoning_of()` + `ReasoningDelta` |
 | `anvil/config/settings.py` | `reasoning_effort` / `store_reasoning` 配置 |
 | `anvil/api/models.py` | `MessageOut.reasoning` / `EventType.THINKING` |
 | `anvil/api/messages.py` | `_convert` 带出 reasoning；流式发增量事件 |
 | `anvil/desktop/web/src/composables/useChat.js` | 处理 `thinking` 事件 |
 | `anvil/desktop/web/src/components/MessageItem.vue` | `<details class="think">` |
+
+## 回归测试
+
+| 位置 | 盯住什么 |
+| --- | --- |
+| `tests/test_anvil_reasoning.py::TestReasoningDelta` | 增量型 chunk 一段都不能丢；不能按差量切片 |
+| `tests/test_anvil_reasoning.py::TestStreamedReasoningMatchesHistory` | **流式发出去的 == 历史里的** |
+| `tests/test_anvil_reasoning.py::TestThinkingAcrossTurns` | 每轮都有思考过程；每回合独立实例 |
+| `anvil/desktop/web/tests/stream-seal.test.js` | 前端 thinking 事件挂到正确的气泡 |
+
+反向验证脚本：`anvil/docs/probes/_verify_reasoning_invariants.py`
+（3 条不变式，每条都靠**真的破坏实现**确认测试会变红）。
 
 ## 一期没做的事
 
@@ -177,6 +265,13 @@ msg-4 text | reasoning: 343 | content: 493
 看上去像"回复丢了"，实际内容全在它下面的思考块里。
 
 修法：`v-else-if="message.content"`，空正文不渲染容器。
+
+### 空的 thinking 增量也不该造气泡
+
+前端 `useChat` 原来无条件 `streamingTarget()` —— 收到空 `delta` 也会凭空
+造出一条空气泡。服务端已经过滤了空的，但前端不该依赖这一点。
+
+修法：空 `delta` 直接 `break`。
 
 ### 老会话里没有 reasoning 是正常的
 
@@ -242,5 +337,14 @@ HTTP 状态码。
 [3] delta keys=['content', 'extra_fields', ..., 'reasoning_content'] content='391'
 ```
 
-注意第 3 个 chunk 的 `reasoning_content` 是**空串**（不是缺失）—— 长度
-比较会得出空增量，所以 `startswith` 守卫是必需的。
+注意第 3 个 chunk 的 `reasoning_content` 是**空串**（不是缺失）——
+`ReasoningDelta` 直接忽略空串。
+
+### chunk 的 `id` 相同不是「累积」的证据
+
+同一轮的所有 chunk 带**同一个** id（实测 `lc_run--<uuid>`），
+`add_messages` 靠它把 chunk 合并成一条 `AIMessage`。但「同一个 id」只
+说明「这些 chunk 属于同一轮」，**不能**推出「每个 chunk 带全文」。
+
+实测的 4 个 chunk 长度是 `[60, 62, 61, 22]` —— 累积型的话长度应该
+单调递增且末位最长。

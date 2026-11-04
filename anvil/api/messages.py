@@ -57,7 +57,7 @@ from ..api.errors import ApiError, ErrorKind
 from ..api.runner import AgentRunner
 from ..api.sessions import VALID_MODES, SessionService
 from ..config import Settings
-from ..config.reasoning import reasoning_of
+from ..config.reasoning import ReasoningDelta, reasoning_of
 from ..middleware.reminder import is_reminder
 from ..store import SessionStore
 
@@ -485,11 +485,16 @@ class MessageService:
             )
 
             usage: dict = {}
-            #: 已发出的 thinking 文本长度 —— 用来算流式增量。
+            #: 思考过程的流式增量计算器。
             #:
-            #: chunk 上的 reasoning 是**累积**的, 直接发下去前端会把
-            #: 整段重复显示 N 次 (N = chunk 数)。
-            think_seen: dict[str, str] = {}
+            #: chunk 上的 ``reasoning_content`` 是**增量** (每块只带自己
+            #: 那一段) —— 实测确认, 见 ``config/reasoning.py`` 的模块文档。
+            #:
+            #: 关键: **每个 agent 回合**要有一个新的实例。思考过程是
+            #: 「这一轮」的 —— 下一轮的 thinking 不该跟这一轮的接在一起。
+            #: 共用一个的话, 第二轮的 thinking 会被当成「已经发过」而丢掉,
+            #: 表现为「只有第一轮有思考过程」。
+            think_delta = ReasoningDelta()
             counter = {"n": before + 1}
             started: dict[str, float] = {}
             announced: set[str] = set()   # 已发过 tool_start 的 call_id
@@ -553,23 +558,19 @@ class MessageService:
                             if delta:
                                 yield Event.token(f"msg-{counter['n']}", delta)
 
-                            # 思考过程增量。流式 chunk 上挂的是**累积**
-                            # 文本（见 config/reasoning.py），所以这里
-                            # 算差量再发 —— 直接把累积值发下去前端会
-                            # 把整段重复显示 N 次。
-                            full = reasoning_of(msg) or ""
-                            if full:
-                                prev_t = think_seen.get("send", "")
-                                # 只在**严格扩展**时发增量。要求前缀相同:
-                                # 代理有时会在后续 chunk 里复用同名字段但
-                                # 装别的内容, 那时长度比较会得出错误切片,
-                                # 表现为前端冒出半截乱码。
-                                if full.startswith(prev_t) and len(full) > len(prev_t):
-                                    think_seen["send"] = full
-                                    yield Event.thinking(
-                                        f"msg-{counter['n']}",
-                                        full[len(prev_t):],
-                                    )
+                            # 思考过程增量。
+                            #
+                            # chunk 上的 ``reasoning_content`` 是**增量**
+                            # (每块只带自己那段) —— 实测确认, 见
+                            # ``config/reasoning.py`` 的模块文档。
+                            #
+                            # 老实现**假设它是累积的**, 于是算差量发。
+                            # 遇到增量型 chunk 时前缀条件不成立 -> 整段
+                            # 被丢 -> 前端只看到第一段 thinking。
+                            # 这就是「回答过程中思考过程不完整」的成因。
+                            d = think_delta.delta(reasoning_of(msg) or "")
+                            if d:
+                                yield Event.thinking(f"msg-{counter['n']}", d)
                             got = _usage_from(msg)
                             if got["input_tokens"]:
                                 usage = got
@@ -745,7 +746,7 @@ class MessageService:
         yield Event.start(btw_tid, "btw", 0)
 
         usage: dict = {}
-        think_seen: dict[str, str] = {}
+        think_delta = ReasoningDelta()
         counter = {"n": 0}
 
         def next_id() -> str:
@@ -773,14 +774,12 @@ class MessageService:
                         delta = _content_to_text(getattr(msg, "content", ""))
                         if delta:
                             yield Event.token(f"btw-{counter['n']}", delta)
-                        full = reasoning_of(msg) or ""
-                        if full:
-                            prev_t = think_seen.get("btw", "")
-                            if full.startswith(prev_t) and len(full) > len(prev_t):
-                                think_seen["btw"] = full
-                                yield Event.thinking(
-                                    f"btw-{counter['n']}", full[len(prev_t):]
-                                )
+                        # 思考过程增量。与 send() 同一套逻辑 ——
+                        # chunk 上的 reasoning_content 是**增量** (每块
+                        # 只带自己那段), 见 ReasoningDelta。
+                        d = think_delta.delta(reasoning_of(msg) or "")
+                        if d:
+                            yield Event.thinking(f"btw-{counter['n']}", d)
                         got = _usage_from(msg)
                         if got["input_tokens"]:
                             usage = got

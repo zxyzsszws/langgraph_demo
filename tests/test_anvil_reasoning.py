@@ -65,18 +65,43 @@ class TestAttachReasoning:
         attach_reasoning(m, {REASONING_KEY: {"weird": "shape"}})
         assert reasoning_of(m) == ""
 
-    def test_chunks_accumulate(self):
-        """流式 chunk 上挂的是**增量**, 要拼起来。
+    def test_chunk_holds_only_its_own_segment(self):
+        """流式 chunk 上挂的是**自己那一段** (增量), 不是累积。
 
-        实测: 代理把整段思考放在**第一个** chunk, 后面全是空。但别的
-        代理可能是逐 token 的, 所以按累积处理。
+        实测 (2026-11, workbuddycn-deepseek-v4.1-flash): 4 个 chunk 的
+        长度分别是 60 / 62 / 61 / 22, 且第二个**不以第一个开头** ——
+        明确是增量形态。
+
+        拼接成完整思考是 LangChain 的事 (``merge_dicts`` 对 str 做
+        ``+=``), 不是这里的职责。
+
+        踩过的坑: 早期实现在这里自己累加, 于是**同一个** chunk 对象
+        上反复 attach 会变成 "AAA" -> "AAABBB"。看起来像「累积形态」,
+        实际上真实运行时里每个 chunk 都是**新对象**、新 dict, 那个
+        累加分支从来没生效过 —— 正是这个误解, 让上层按「累积型」
+        去算差量, 结果把后面几段全丢了。
         """
         from langchain_core.messages import AIMessageChunk
 
         c1 = AIMessageChunk(content="")
         attach_reasoning(c1, {REASONING_KEY: "Let me "})
         attach_reasoning(c1, {REASONING_KEY: "think."})
-        assert reasoning_of(c1) == "Let me think."
+        assert reasoning_of(c1) == "think."
+
+    def test_two_chunks_hold_their_own_segments(self):
+        """真实运行时的形态: 两个 chunk 各带各的, 合并后才是完整的。"""
+        from langchain_core.messages import AIMessageChunk
+
+        c1 = AIMessageChunk(content="")
+        c2 = AIMessageChunk(content="")
+        attach_reasoning(c1, {REASONING_KEY: "Let me "})
+        attach_reasoning(c2, {REASONING_KEY: "think."})
+        assert reasoning_of(c1) == "Let me "
+        assert reasoning_of(c2) == "think."
+
+        # LangChain 合并 chunk 时对字符串做 += -> 完整思考
+        merged = c1 + c2
+        assert reasoning_of(merged) == "Let me think."
 
     def test_full_message_replaces_not_appends(self):
         """非流式消息是覆盖 —— 它只有一份完整的思考。"""
@@ -278,3 +303,288 @@ class TestHistoryConversion:
         )
         assert len(out) == 1
         assert out[0].reasoning == "I should read the file"
+
+
+# ---------------------------------------------------------------- 流式增量
+class TestReasoningDelta:
+    """思考过程的流式增量计算。
+
+    问题
+    ====
+
+    早期实现**假设 chunk 上的 ``reasoning_content`` 是累积的**
+    (每个 chunk 带从头到现在的全文), 于是按差量发:
+
+    .. code-block:: python
+
+        if full.startswith(prev) and len(full) > len(prev):
+            yield full[len(prev):]
+
+    但这个代理发的是**增量** —— 每个 chunk 只带自己那一段:
+
+    .. code-block:: text
+
+        chunk 1: len=60  'The user asks in Chinese: ...'
+        chunk 2: len=62  ' Simple answer.\n\nWait — is there a test angle? ...'
+        chunk 3: len=61  ' "1. test 2. bash" is vague. ...'
+        chunk 4: len=22  ' one sentence Chinese.'
+
+    第二个 chunk 不以第一个开头 → 前缀条件不成立 → **整段被丢掉**。
+    只有第一段发得出去。
+
+    实测 (2026-11, workbuddycn-deepseek-v4.1-flash): 流式 thinking 66 字符,
+    历史里的完整 reasoning 121 字符 —— 差的那 55 字符被前缀条件挡掉了。
+
+    **用户看到的现象**: 模型回答过程中思考过程要么不完整、要么不显示;
+    刷新页面后却是完整的 (刷新走历史路径, 不经过这里)。
+    """
+
+    def test_incremental_chunks_are_all_forwarded(self):
+        """增量型: 每段都发出去, 拼起来等于全部。"""
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        parts = ["The user asks ", "for quicksort.", " One sentence."]
+        out = [d.delta(p) for p in parts]
+        assert "".join(out) == "".join(parts)
+
+    def test_real_world_chunk_shapes(self):
+        """实测抓到的四个 chunk 原样喂进去, 一段都不能丢。"""
+        from anvil.config.reasoning import ReasoningDelta
+
+        chunks = [
+            "The user asks in Chinese: explain quicksort in one sentence.",
+            " Simple answer.\n\nWait — is there a test angle? The instructi",
+            ' "1. test 2. bash" is vague. Probably just answer.\n\nAnswer i',
+            " one sentence Chinese.",
+        ]
+        d = ReasoningDelta()
+        out = [d.delta(c) for c in chunks]
+        assert all(out), "每个 chunk 都必须发出去"
+        assert "".join(out) == "".join(chunks)
+
+    def test_empty_is_ignored(self):
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        assert d.delta("") == ""
+
+    def test_identical_repeat_is_not_duplicated(self):
+        """完全相同的一段不该发两遍。"""
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        assert d.delta("same") == "same"
+        assert d.delta("same") == ""
+
+    def test_partial_overlap_is_kept(self):
+        """内容有重叠但不完全相同 -> 保留 (那是真实内容)。"""
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        assert d.delta("the answer is 42") == "the answer is 42"
+        assert d.delta("42") == "42"
+
+    def test_reset_clears_state(self):
+        """换回合时清空 —— 否则下一轮的 thinking 会被当成重复丢掉。"""
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        d.delta("first turn")
+        d.reset()
+        assert d.delta("second turn") == "second turn"
+
+    def test_longer_chunk_is_not_sliced(self):
+        """不能按差量切片。
+
+        踩过的坑: 用「累积型」假设算 ``full[len(prev):]``,
+        增量型的第二段 (50 字符) 比上一段 (10 字符) 长, 于是被切片成
+        40 字符的垃圾 —— 前端冒出半截乱码。
+        """
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        first = "short"
+        second = "x" * 100
+        out = [d.delta(first), d.delta(second)]
+        assert out[1] == second
+        assert "".join(out) == first + second
+
+
+class TestStreamedReasoningMatchesHistory:
+    """**流式发出去的 thinking 必须等于历史里的 reasoning**。
+
+    这是用户能直接看到的契约: 回答过程中看到的思考过程, 刷新后应该
+    一模一样。两者走的是完全不同的路径 ——
+    流式走 ``ReasoningDelta``, 历史走 ``_convert`` —— 只有比对才能
+    保证它们一致。
+    """
+
+    def _stream_and_history(self, chunk_reasoning: list[str]):
+        """跑一遍假的 agent 流, 返回 (流式拼起来的, 历史里的)。
+
+        历史路径要**忠实于真实运行时**: LangChain 把流式 chunk 合并成
+        一条 ``AIMessage`` 时, ``additional_kwargs`` 里的字符串是
+        **拼接**的 (``merge_dicts`` 对 str 做 ``+=``)。
+
+        所以这里也用 chunk 相加来模拟 —— 用 ``add_messages`` 会得到
+        「替换」而不是「拼接」, 那不是真实行为。
+        """
+        from anvil.api.messages import MessageService
+        from langchain_core.messages import AIMessage, AIMessageChunk
+
+        svc = object.__new__(MessageService)
+
+        # --- 历史路径 (与真实运行时一致: chunk 相加) ---
+        merged = AIMessageChunk(content="")
+        for r in chunk_reasoning:
+            merged = merged + AIMessageChunk(
+                content="", additional_kwargs={REASONING_KEY: r}
+            )
+        hist = svc._convert(
+            [AIMessage(content="answer", additional_kwargs=dict(merged.additional_kwargs))],
+            {},
+        )
+        history_think = hist[0].reasoning if hist else ""
+
+        # --- 流式路径 ---
+        from anvil.config.reasoning import ReasoningDelta
+
+        d = ReasoningDelta()
+        streamed = "".join(d.delta(r) for r in chunk_reasoning)
+
+        return streamed, history_think
+
+    def test_incremental_shape_matches(self):
+        streamed, history = self._stream_and_history(
+            ["The user asks ", "for quicksort", " in one sentence"]
+        )
+        assert streamed == history
+        assert streamed == "The user asks for quicksort in one sentence"
+
+    def test_real_world_shape_matches(self):
+        """实测抓到的 chunk 序列: 流式与历史必须一致。"""
+        chunks = [
+            "The user asks in Chinese: explain quicksort in one sentence.",
+            " Simple answer.\n\nWait — is there a test angle? The instructi",
+            ' "1. test 2. bash" is vague. Probably just answer.\n\nAnswer i',
+            " one sentence Chinese.",
+        ]
+        streamed, history = self._stream_and_history(chunks)
+        assert streamed == history
+        assert streamed == "".join(chunks)
+
+    def test_single_chunk_matches(self):
+        streamed, history = self._stream_and_history(["all at once"])
+        assert streamed == history
+
+
+class TestThinkingAcrossTurns:
+    """**每一轮都要有思考过程**。
+
+    老实现用 ``think_seen["send"]`` 一个 key 存所有轮次已发的内容 ——
+    第二轮的 thinking 会被当成「已经发过」而整段丢掉。
+
+    表现: 第一轮有思考过程, 后面几轮全是空的。刷新页面倒是能看到
+    (历史路径跟 ``think_seen`` 无关)。
+    """
+
+    def _service(self, tmp_path):
+        from anvil.api.service import ApiService
+        from anvil.store import SessionStore
+
+        store = SessionStore.open(tmp_path / "sessions.db")
+        svc = ApiService(store=store, cwd=str(tmp_path))
+        return svc, store
+
+    def test_each_turn_emits_its_own_thinking(self, tmp_path, monkeypatch):
+        """两轮对话, 两轮都有 thinking。"""
+        import asyncio
+
+        from langchain_core.messages import AIMessageChunk
+
+        svc, store = self._service(tmp_path)
+        monkeypatch.setenv("ANVIL_HOME", str(tmp_path))
+
+        # 每轮推两个 chunk —— 形态跟真实代理一致 (增量)。
+        turns = [
+            ["Turn one, part A ", "part B."],
+            ["Turn two, part A ", "part B."],
+        ]
+        state = {"i": 0}
+
+        class _FakeAgent:
+            recursion_limit = 10
+
+            def tool_scope(self):
+                import contextlib
+
+                return contextlib.nullcontext()
+
+        class _FakeGraph:
+            async def astream(self, payload, config=None, stream_mode=None,
+                             context=None):
+                idx = min(state["i"], len(turns) - 1)
+                state["i"] += 1
+                for r in turns[idx]:
+                    yield ("messages", (
+                        AIMessageChunk(
+                            content="",
+                            id="x",
+                            additional_kwargs={REASONING_KEY: r},
+                        ),
+                        {},
+                    ))
+                yield ("messages", (
+                    AIMessageChunk(content="answer", id="x"),
+                    {},
+                ))
+
+        async def fake_get(thread_id, mode, model=None, workspace_id=""):
+            return _FakeAgent(), _FakeGraph()
+
+        svc.runner.get = fake_get  # type: ignore[assignment]
+
+        ws_id = svc.create_workspace(str(tmp_path)).workspace_id
+        session = svc.sessions.create_session(agent_profile="build", workspace_id=ws_id)
+        tid = session.thread_id
+
+        async def main():
+            out = []
+            for _ in range(2):
+                think = ""
+                async for ev in svc.messages.send(tid, "hi"):
+                    if ev.type.value == "thinking":
+                        think += ev.data.get("delta") or ""
+                out.append(think)
+            return out
+
+        try:
+            results = asyncio.run(main())
+        finally:
+            store.close()
+
+        assert results[0] == "Turn one, part A part B."
+        assert results[1] == "Turn two, part A part B."
+
+    def test_reasoning_delta_instance_is_per_turn(self):
+        """源码层面: 每个回合都新建一个 ReasoningDelta。
+
+        这条是**结构**上的保证 —— 比行为测试更早发现问题。
+        行为测试要跑完整的服务链路, 慢; 这条一眼能看出回归。
+        """
+        from pathlib import Path
+
+        src = (
+            Path(__file__).resolve().parents[1]
+            / "anvil"
+            / "api"
+            / "messages.py"
+        ).read_text(encoding="utf-8")
+
+        # send() 和 btw() 各有一个 —— 且都在函数体内部 (不是模块级)。
+        assert src.count("ReasoningDelta()") == 2, (
+            "send() 和 btw() 各应有一个 ReasoningDelta 实例"
+        )
+        # 不能有模块级的共享实例
+        assert "_SHARED_THINK" not in src
