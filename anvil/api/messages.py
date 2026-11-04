@@ -805,7 +805,14 @@ class MessageService:
         use_model = self.runner.settings_for(info.model or None)
 
         btw_tid = self.runner.btw_thread_for(thread_id)
-        agent, graph = await self.runner.btw(thread_id, info.model or None)
+        agent, graph = await self.runner.btw(
+            thread_id,
+            info.model or None,
+            # 工具根目录跟主会话一致 —— btw 是主会话的旁路, 不是
+            # 独立会话。曾经漏传, 导致 btw 的 cwd 变成进程 cwd,
+            # 跟主会话指向完全不同的目录。
+            workspace_id=info.workspace_id,
+        )
 
         config = {
             "configurable": {"thread_id": btw_tid},

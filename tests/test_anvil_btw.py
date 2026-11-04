@@ -783,6 +783,175 @@ class TestBtwStorageIsolation:
         assert "lock(thread_id)" not in src
 
 
+class TestBtwWorkspaceCwd:
+    """btw 的工具根目录必须跟主会话一致。
+
+    曾经的 bug
+    ==========
+
+    ``AgentRunner.btw()`` 里写的是 ``cwd=self.cwd`` —— 进程的当前
+    目录, 而不是主会话绑定的 workspace。
+
+    现象: 主会话建在 WPS workspace 下, 一切正常; 一执行 ``/btw``,
+    btw 里的工具根目录变成启动 anvil 的那个目录 (langgraph_demo)。
+
+    为什么难发现: 两个面板长得一模一样, 都是 ``BtwAgent``, 唯一的
+    区别就是 cwd。模型于是"能看见"另一个目录的文件, 而用户问的是
+    "刚才那个目录里的东西" —— 问的和答的不是同一个世界。
+    """
+
+    def _runner(self, tmp_path, process_cwd: str):
+        import os
+
+        from anvil.api.runner import AgentRunner
+        from anvil.config import Settings
+        from anvil.store import SessionStore
+
+        home = tmp_path / "home"
+        home.mkdir()
+        os.environ["ANVIL_HOME"] = str(home)
+        store = SessionStore.open(str(home / "sessions.db"))
+        runner = AgentRunner(store=store, settings=Settings(), cwd=process_cwd)
+        # 记下来, 测完必须关。
+        #
+        # 不关的话**解释器退出会卡住** —— 异步 saver 的连接线程是非
+        # daemon 的, pytest 跑完所有用例后进程不退出, 整个测试文件
+        # 挂在 200s 超时上, 而不是某条用例失败。
+        #
+        # 症状极具迷惑性: 日志里明明写着 "57 passed", 但进程不退。
+        # 其它测试文件用 ``svc.close()`` 关, 这里直接开 store, 得一并关。
+        self._stores.append(store)
+        return store, runner
+
+    def setup_method(self):
+        self._stores = []
+
+    def teardown_method(self):
+        for store in self._stores:
+            try:
+                store.close()
+            except Exception:  # noqa: BLE001 - 清理失败不该掩盖用例结果
+                pass
+        self._stores = []
+
+    def test_btw_uses_the_session_workspace_cwd(self, tmp_path):
+        """btw 的 cwd = 主会话绑定 workspace 的 path。"""
+        import os
+
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        wps_dir = tmp_path / "wps"
+        wps_dir.mkdir()
+        ws = store.create_workspace(path=str(wps_dir), name="WPS")
+        sid = store.create(workspace_id=ws.workspace_id, cwd=ws.path)
+
+        agent, _graph = arun(runner.btw(sid.thread_id, None, ws.workspace_id))
+        assert agent.cwd == str(tmp_path / "wps")
+
+    def test_btw_cwd_matches_main_session_cwd(self, tmp_path):
+        """主会话和 btw 必须指向同一个目录。"""
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        wps_dir = tmp_path / "wps"
+        wps_dir.mkdir()
+        ws = store.create_workspace(path=str(wps_dir), name="WPS")
+        sid = store.create(workspace_id=ws.workspace_id, cwd=ws.path)
+
+        main_agent, _ = arun(runner.get(sid.thread_id, "build", None, ws.workspace_id))
+        btw_agent, _ = arun(runner.btw(sid.thread_id, None, ws.workspace_id))
+        assert main_agent.cwd == btw_agent.cwd
+
+    def test_btw_without_workspace_falls_back_to_process_cwd(self, tmp_path):
+        """没有 workspace 的会话退回进程 cwd —— 跟主会话同一套规则。"""
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        sid = store.create(cwd=str(tmp_path / "process"))
+
+        main_agent, _ = arun(runner.get(sid.thread_id, "build", None, ""))
+        btw_agent, _ = arun(runner.btw(sid.thread_id, None, ""))
+        assert main_agent.cwd == btw_agent.cwd == str(tmp_path / "process")
+
+    def test_btw_with_deleted_workspace_falls_back(self, tmp_path):
+        """绑着但已删除的 workspace: 退回默认, 不让会话失效。"""
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        wps_dir = tmp_path / "wps"
+        wps_dir.mkdir()
+        ws = store.create_workspace(path=str(wps_dir), name="WPS")
+        sid = store.create(workspace_id=ws.workspace_id, cwd=ws.path)
+        store.delete_workspace(ws.workspace_id)
+
+        main_agent, _ = arun(runner.get(sid.thread_id, "build", None, ws.workspace_id))
+        btw_agent, _ = arun(runner.btw(sid.thread_id, None, ws.workspace_id))
+        assert main_agent.cwd == btw_agent.cwd == str(tmp_path / "process")
+
+    def test_message_service_passes_workspace_id(self):
+        """静态守卫: ``MessageService.btw`` 必须把 workspace 传下去。
+
+        光看 ``AgentRunner.btw`` 的实现不够 —— 调用方不传, 参数就是
+        默认的空串, 于是又退回进程 cwd。
+        """
+        import inspect
+
+        from anvil.api.messages import MessageService
+
+        src = inspect.getsource(MessageService.btw)
+        assert "workspace_id=info.workspace_id" in src
+
+    def test_runner_btw_does_not_use_process_cwd_directly(self):
+        """静态守卫: ``btw()`` 里不能直接用 ``self.cwd``。
+
+        ``self.cwd`` 是进程级默认值, 不是会话的目录。
+        """
+        import inspect
+
+        from anvil.api.runner import AgentRunner
+
+        src = inspect.getsource(AgentRunner.btw)
+        assert "cwd=self.cwd_for(" in src
+        assert "cwd=self.cwd," not in src
+
+    def test_btw_system_prompt_cwd_matches_main_session(self, tmp_path):
+        """system prompt 里的 ``<cwd>`` 段也必须是 workspace 的路径。
+
+        工具根目录对了还不够 —— prompt 里还有一段告诉模型"你在哪个
+        目录"。两处不一致的话, 模型会一边读 A 目录的文件, 一边以为
+        自己在 B 目录。
+        """
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        wps_dir = tmp_path / "wps"
+        wps_dir.mkdir()
+        ws = store.create_workspace(path=str(wps_dir), name="WPS")
+        sid = store.create(workspace_id=ws.workspace_id, cwd=ws.path)
+
+        main_agent, _ = arun(runner.get(sid.thread_id, "build", None, ws.workspace_id))
+        btw_agent, _ = arun(runner.btw(sid.thread_id, None, ws.workspace_id))
+
+        main_cwd = main_agent.build_prompt().sections.get("cwd")
+        btw_cwd = btw_agent.build_prompt().sections.get("cwd")
+        assert main_cwd == btw_cwd
+        assert btw_cwd == str(wps_dir).replace("\\", "/")
+
+    def test_btw_tool_scope_resolves_relative_paths_to_workspace(self, tmp_path):
+        """实测: btw 的工具能把相对路径解析到 workspace 里。
+
+        这是用户真正看到的现象 —— 不是"cwd 字段对不对", 而是
+        "btw 里能不能看到主会话那个目录的文件"。
+        """
+        from anvil.tools import TOOLS
+
+        store, runner = self._runner(tmp_path, process_cwd=str(tmp_path / "process"))
+        wps_dir = tmp_path / "wps"
+        wps_dir.mkdir()
+        (wps_dir / "marker.txt").write_text("only in wps", encoding="utf-8")
+        ws = store.create_workspace(path=str(wps_dir), name="WPS")
+        sid = store.create(workspace_id=ws.workspace_id, cwd=ws.path)
+
+        btw_agent, _ = arun(runner.btw(sid.thread_id, None, ws.workspace_id))
+        read_tool = next(t for t in TOOLS if t.name == "read")
+
+        with btw_agent.tool_scope():
+            out = read_tool.invoke({"path": "marker.txt"})
+
+        assert "only in wps" in str(out)
+
+
 async def _seed_btw(store, btw_tid):
     """往一个 checkpoint 线程写两条消息 (user + ai)。
 

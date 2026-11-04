@@ -151,10 +151,15 @@ class AgentRunner:
             self._cache[key] = (agent, graph)
         return self._cache[key]
 
-    async def btw(self, thread_id: str, model: str | None = None) -> tuple[BaseAgent, object]:
+    async def btw(
+        self,
+        thread_id: str,
+        model: str | None = None,
+        workspace_id: str = "",
+    ) -> tuple[BaseAgent, object]:
         """取旁路问答用的 (实例, 图)。
 
-        与 :meth:`get` 的区别有三处, 每一处都是**故意**的:
+        与 :meth:`get` 的区别有四处, 每一处都是**故意**的:
 
         1. **独立 thread_id** (``<主id>#btw``) —— btw 的消息落在
            checkpointer 里另一个线程下, 主会话的 ``history()`` 读不到,
@@ -162,12 +167,31 @@ class AgentRunner:
         2. **不进缓存** —— btw 是一次性的, 缓存下来只会占内存。
         3. **不注入压缩摘要** —— 摘要描述的是主会话, 与题外话无关,
            塞进去反而让模型把主任务的上下文混进来。
+        4. **工具根目录跟主会话一致** —— 见下面的说明。
+
+        为什么第 4 条不能想当然
+        ======================
+
+        曾经写成 ``cwd=self.cwd`` —— 也就是进程的当前目录。结果是:
+        主会话建在 WPS workspace 下, 工具的根目录是 WPS; 一执行
+        ``/btw``, 工具的根目录变成进程 cwd (启动 anvil 的那个目录)。
+
+        用户看到的现象是「btw 里列出来的文件跟主会话完全不是一批」,
+        而且**没法解释** —— 因为两个面板长得一样, 都是同一个
+        ``BtwAgent``, 只有工具根目录不同。
+
+        btw 是**主会话的旁路**, 不是独立会话。它问的是"刚才那个
+        目录里的那个文件", 工具根目录却指向别处 —— 问的和答的不是
+        同一个世界。
+
+        所以这里必须走 :meth:`cwd_for`, 跟主会话共用同一套解析逻辑
+        (绑定的 workspace 优先, 绑着但已删除则退回默认)。
         """
         from ..agents.btw import btw_thread_id
 
         agent = BtwAgent(
             settings=self.settings_for(model),
-            cwd=self.cwd,
+            cwd=self.cwd_for(workspace_id),
             checkpoint=None,
         )
         saver = await self.store.async_checkpointer()

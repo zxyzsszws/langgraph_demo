@@ -78,3 +78,6 @@ to be silently skipped during collection.
 - The `subagent` tool needs the `ToolRuntime[SubagentContext, Any]`
   annotation: `runtime: Any` is not injected and leaks into the model's
   schema. See `anvil/docs/subagents.md` section 4.1.
+- Derived threads (`#btw`, `#sub-*`) must use the same cwd as their parent
+  session: resolve it with `cwd_for(workspace_id)`, never `self.cwd` (the
+  process cwd). See `anvil/docs/workspace.md`.
