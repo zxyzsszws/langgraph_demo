@@ -589,14 +589,89 @@
   }
   @keyframes blink { 50% { opacity: 0; } }
 
-  /* 系统提示条 */
+  /* ---------- 顶部提示条 (toast) ----------
+   *
+   * 提示条已经从对话流里搬出来, 固定在屏幕正上方, 几秒后自己消失。
+   *
+   * **为什么 pointer-events: none 在容器上**
+   * 容器横跨整个屏幕宽度, 如果它拦住点击, 顶栏的按钮就用不了了。
+   * 所以容器不接收事件, 只由里面的 .toast 重新打开。
+   */
+  .toast-host {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: center;
+    /* 不占点击: 否则整个顶栏被盖住 */
+    pointer-events: none;
+    max-width: min(560px, calc(100vw - 32px));
+  }
+  .toast-host .toast {
+    pointer-events: auto;
+    width: 100%;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .18);
+  }
+
+  /*
+   * 系统提示条的语义类名保留。
+   *
+   * 以前它是聊天流里的一个居中小字, 现在是顶部的 el-alert —— 但
+   * ``.sysnote`` 仍是「这是一条系统提示」的稳定标记, 测试靠它定位。
+   * 字号/颜色交给 el-alert, 这里只管它在提示条容器里的表现。
+   */
   .sysnote {
-    text-align: center;
     font-size: 12px;
-    color: var(--dim);
-    margin: 14px 0;
   }
   .sysnote.error { color: var(--err); }
+
+  /* ---------- 大块内容的弹窗 ----------
+   *
+   * 命令输出 (列技能、列子代理) 动辄几十行, 塞进顶部的 alert 会把
+   * 顶栏撑到几百像素高, 把下面的对话盖住, 而且正文没法滚动。
+   * 所以大块内容改用居中弹窗。
+   */
+  .toast-dialog .el-dialog__body {
+    padding: 0;
+  }
+
+  /*
+   * 正文用 monospace + 保留换行。
+   *
+   * 命令输出本质是**文本** (技能列表、子代理列表、诊断信息), 不是
+   * 散文。monospace 对齐更清楚, pre-wrap 又保证长行会折而不是被
+   * 截断 —— 截断的输出等于没有输出。
+   */
+  .toast-body {
+    margin: 0;
+    padding: 14px 16px;
+    background: var(--code-bg);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+    /* 超过这个高度就滚动 —— 弹窗再高就把整个屏幕吃掉了 */
+    max-height: 320px;
+    overflow: auto;
+  }
+
+  .toast-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .toast-foot .spacer { flex: 1; }
+  .toast-meta {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+  }
 
   /* ---------- 上下文面板 ---------- */
   #ctx-overlay {

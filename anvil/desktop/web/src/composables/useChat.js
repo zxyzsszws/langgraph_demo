@@ -23,7 +23,24 @@ export function useChat(getThreadId, hooks) {
   const notes = ref([])
   let abortCtrl = null
 
+  /**
+   * 提示条去哪儿。
+   *
+   * ``hooks.onNote`` 存在时走它 (主对话: 飘到屏幕上方), 否则留在本地
+   * ``notes`` 里 (btw: 面板自己的上下文, 不该飘到屏幕顶部去)。
+   *
+   * **为什么不统一**
+   * ==============
+   *
+   * btw 面板的提示是**面板内**的事 —— 「清空失败」「还没有会话」。
+   * 飘到屏幕顶部会让人以为主对话出问题了。主对话的提示是**全局**的
+   * —— 「模型已切到 X」「删除失败」。两者语义不同, 去向就该不同。
+   */
   function addNote(text, isError = false) {
+    if (hooks?.onNote) {
+      hooks.onNote(text, isError)
+      return
+    }
     notes.value.push({ id: nextId('n'), text, error: isError })
     hooks?.onAppend?.()
   }
@@ -327,7 +344,19 @@ export function useChat(getThreadId, hooks) {
     replaceMessages(data.messages || [])
   }
 
-  const isEmpty = computed(() => messages.value.length === 0 && notes.value.length === 0)
+  /**
+   * 界面上是不是空的。
+   *
+   * 提示条被**转走**时 (``hooks.onNote`` 存在) 不算: 它已经飘到屏幕
+   * 上方去了, 不占聊天区。此时只看消息。
+   *
+   * 否则「刚弹过一条提示」会让空状态闪一下 —— 用户明明什么都没说,
+   * 界面却先显示「输入消息开始」再被撑开。
+   */
+  const notesAreLocal = !hooks?.onNote
+  const isEmpty = computed(
+    () => messages.value.length === 0 && (notesAreLocal ? notes.value.length === 0 : true)
+  )
 
   return {
     messages,

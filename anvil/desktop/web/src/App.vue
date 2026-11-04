@@ -63,22 +63,15 @@
           </template>
 
           <!--
-            提示条用 el-alert。
+            提示条不再插在对话流里。
 
-            ``.sysnote`` 类名保留：现有测试靠它定位（未知命令要吭声、
-            命令输出的显示）。换成纯 el-alert 的话要么改一堆测试，
-            要么就丢掉这个稳定的语义标记 —— 保留它代价为零。
+            它以前是这里的 el-alert —— 于是提示会出现在消息**下面**,
+            看起来像模型说的话, 而且历史里永远留着。现在统一搬到屏幕
+            正上方 (见 ToastHost), 显示几秒后自己消失。
+
+            btw 面板的提示仍然留在面板里 —— 那是**面板自己的**上下文,
+            飘到屏幕顶部会让人以为主对话出问题了。
           -->
-          <el-alert
-            v-for="n in notes"
-            :key="n.id"
-            class="sysnote"
-            :class="{ error: n.error }"
-            :title="n.text"
-            :type="n.error ? 'error' : 'info'"
-            :closable="false"
-            show-icon
-          />
         </div>
       </div>
 
@@ -120,6 +113,12 @@
       @clear="btwClear"
     />
 
+    <!--
+      提示条挂在 body 上 (teleport), 所以放在 .shell 外面也无所谓 ——
+      fixed 定位本来就相对视口。
+    -->
+    <ToastHost :store="toasts" />
+
   </div>
 </template>
 
@@ -130,12 +129,14 @@ import { useChat } from './composables/useChat'
 import { askConfirm } from './composables/useConfirm'
 import { shouldStick } from './lib/markdown'
 import { THEMES, getTheme, setTheme } from './lib/theme'
+import { createToasts } from './composables/useToasts'
 import AppSidebar from './components/AppSidebar.vue'
 import BtwPanel from './components/BtwPanel.vue'
 import Composer from './components/Composer.vue'
 import ContextPanel from './components/ContextPanel.vue'
 import DirectoryPicker from './components/DirectoryPicker.vue'
 import MessageItem from './components/MessageItem.vue'
+import ToastHost from './components/ToastHost.vue'
 import TopBar from './components/TopBar.vue'
 import ToolCard from './components/ToolCard.vue'
 
@@ -168,10 +169,19 @@ const ctxDebug = ref(false)
 const ctxData = ref(null)
 const ctxError = ref('')
 
+/**
+ * 提示条 store。
+ *
+ * 建在组件里 (而不是模块级单例): 不同实例互不干扰, 测试里也不会
+ * 上一条提示泄漏到下一个用例。
+ */
+const toasts = createToasts()
+const pushToast = toasts.pushToast
+const clearToasts = toasts.clearToasts
+
 const {
   messages,
   running,
-  notes,
   isEmpty,
   send,
   abort,
@@ -181,6 +191,8 @@ const {
   replaceMessages,
 } = useChat(() => threadId.value, {
   onAppend: (force) => scrollBottom(force),
+  // 主对话的提示飘到屏幕上方, 不插在聊天流里。
+  onNote: (text, isError) => pushToast(text, isError),
   onDone: () => {
     loadSessions()
   },
@@ -271,8 +283,9 @@ function scrollBottom(force = false) {
   if (shouldStick(el, force)) el.scrollTop = el.scrollHeight
 }
 
+// 只看消息条数: 提示条已经不在聊天流里了, 不该影响滚动。
 watch(
-  () => messages.value.length + notes.value.length,
+  () => messages.value.length,
   () => nextTick(() => scrollBottom())
 )
 
@@ -374,6 +387,8 @@ async function openSession(id) {
   }
 
   clear()
+  // 上一会话的提示条不能留着 —— 切走了还飘着「模型已切到 X」会误导。
+  clearToasts()
   try {
     await loadHistory(id)
     await nextTick()
