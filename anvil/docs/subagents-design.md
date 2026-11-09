@@ -321,12 +321,15 @@ ARTIFACTS:
 | L2 并行 | 派 N 个，并发跑 | 多个独立调研 |
 | L3 依赖图 | 阶段 fan-out → 汇合判定 → 条件回边 | 质量循环（review → revise） |
 
-anvil 里 L3 已经在 `report_agent/graph.py` 用 LangGraph 实现过了
-（`Send` + `Command(goto=...)` + reducer）。
+L3 依赖图用 LangGraph 的 `Send` + `Command(goto=...)` + reducer 表达。
+
+> **注**：本项目早期有一个独立的 research→report 工作流用这套机制实现了
+> L3（章节 fan-out → 评审 → 修订），但那个子项目已移除。L3 本身仍然是
+> 可选的方案，只是 anvil 现在只做到 L2。
 
 ### 7.2 并发的实现选择
 
-**选项 A：用 LangGraph `Send`**（`report_agent` 已有的做法）
+**选项 A：用 LangGraph `Send`**
 - ✅ 图表达力强，可做依赖和回边
 - ❌ 子代理的 thread/checkpoint 管理会变复杂
 - ❌ anvil 的 `AgentRunner` 是**会话级**的（一个 thread 一个 agent 实例 + 一个锁），
@@ -394,7 +397,7 @@ Budget(
 ### 8.4 重试
 
 - 只对可重试错误重试
-- **429 / 配额用尽不重试** —— `report_agent` 已如此实现（早点失败走降级）
+- **429 / 配额用尽不重试** —— 早点失败走降级，不要卡在配额上重试到超时
 
 ---
 

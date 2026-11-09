@@ -251,7 +251,7 @@ with SqliteSaver.from_conn_string("~/.anvil/sessions.db") as saver:
 | 适合 | 多用户、多机、Web 部署 |
 
 **评价**：anvil 是**本地**编码 agent，现在引入数据库服务是过度设计。
-除非将来做团队共享或 Web 端（像 `report_agent/web.py` 那样），否则不考虑。
+除非将来做团队共享或多人同时访问，否则不考虑。
 
 ---
 

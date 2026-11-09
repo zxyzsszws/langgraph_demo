@@ -31,8 +31,8 @@ langgraph-demo/
 ├── anvil/           独立的 Python 包，不感知 Web
 │   ├── api/         业务服务层（无 web 框架依赖）
 │   ├── server/      后端：app.py 路由 + sse.py 编码 + main.py CLI
-│   └── desktop/     前端：static/index.html + vendor/ + docs/（本文档）
-└── report_agent/    独立子项目，与本文档无关
+│   └── desktop/     前端：web/ 源码 + static/ 构建产物 + docs/（本文档）
+└── tests/           anvil 的测试
 ```
 
 前端与后端是**兄弟目录**，不是父子：前端能独立演进（以后换 Vue
@@ -53,7 +53,7 @@ Web 层只做三件事：把 HTTP 请求翻译成 `anvil` 调用、把执行过�
 | 服务 | 端口 | 说明 |
 |---|---|---|
 | `anvil.server` | 8010 | 本服务的默认端口 |
-| `report_agent --web` | 8000 | 另一个子项目，不要冲突 |
+| `npm run serve` | 8081 | 前端开发服务器，代理到 8010 |
 | LLM 代理 | 3065 | 上游 OpenAI 兼容接口 |
 
 ### 1.4 静态资源
@@ -68,11 +68,13 @@ Web 层只做三件事：把 HTTP 请求翻译成 `anvil` 调用、把执行过�
 不引 CDN —— 这个界面在本机跑，断网也要能用。
 `tests/test_anvil_desktop.py::test_index_loads_vendor` 会拦住改回 CDN 的提交。
 
-### 1.3 无构建步骤
+### 1.3 构建步骤
 
-前端是**单页 HTML + 原生 JS**，不需要 npm / webpack / vite。
-理由是：这个界面是给自己测 agent 用的，加构建链会让「改一行刷新看一下」
-变成「改一行等 30 秒」。参考 `report_agent/static/index.html` 的做法。
+前端是 **Vue 3 + vue-cli** 工程，源码在 `anvil/desktop/web/`，`npm run build`
+输出到 `anvil/desktop/static/`。
+
+构建产物**提交到仓库**——这样 clone 下来不需要装 node 就能直接
+`python -m anvil server` 跑起来。改前端才需要 node。
 
 ---
 
@@ -1000,20 +1002,24 @@ def get_agent(thread_id: str, mode: str) -> BaseAgent:
 冲突时返回 `409 busy`。
 
 **SSE 要能断线重连。** 把已发出的事件按 thread 缓存（内存里，环形缓冲），
-`GET /stream` 时先补发历史再跟进实时。参考 `report_agent/web.py` 的做法。
+`GET /stream` 时先补发历史再跟进实时。
+
+> **现状**：重连还没实现 —— `GET /api/sessions/{id}/stream` 目前只重放历史，
+> 不跟进实时。见 `anvil/docs/frontend.md`。
 
 ---
 
-## 附录：与 report_agent 的接口差异
+## 附录：为什么 SSE 是管道写法而不是框架封装
 
-两者都有 Web 前端，但**不要复用** `report_agent/web.py`：
+这个界面是**双向对话**（多轮），不是单向任务（提交主题 → 等结果）：
 
-| | `report_agent` | `anvil.server` |
+| | 单向任务型 | `anvil.server` |
 |---|---|---|
-| 交互形态 | 单向任务（提交主题 → 等报告） | 双向对话（多轮） |
+| 交互形态 | 提交主题 → 等报告 | 双向对话（多轮） |
 | 状态 | 一次执行即结束 | 跨请求持续（checkpointer） |
 | 事件 | 阶段进度 | 消息 + token + 工具调用 |
 | 并发 | 多个 job 并行 | 单 thread 串行 |
 
-唯一可以抄的是 SSE 的**管道写法**（keep-alive、断线补发），
-业务逻辑完全不同。
+两者的共同点只有 SSE 的**管道机制**（keep-alive、事件格式、断线处理），
+业务逻辑完全不同 —— 对话式需要 checkpointer、按 thread 加锁、
+工具调用事件合并，这些在任务型里都不存在。

@@ -2,13 +2,13 @@
 
 只保留 agent 需要的部分: LLM 连接参数 + 模型工厂。
 
-与 ``report_agent/config.py`` 的区别:
-- 不含搜索引擎逻辑 (Tavily / 360 / 搜狗 / 百度 / Bing RSS / DuckDuckGo …)
-- 不含工作流参数 (max_revisions / max_sections / max_research_steps …)
-- 环境变量前缀用 ``ANVIL_``, 与 report_agent 的 ``REPORT_`` 互不干扰
+不包含的东西 (曾经有过, 现已移出):
+- 搜索引擎逻辑 (Tavily / 360 / 搜狗 / 百度 / Bing RSS / DuckDuckGo …) ——
+  anvil 自己的搜索实现在 :mod:`anvil.search`
+- 工作流参数 (max_revisions / max_sections / max_research_steps …) ——
+  anvil 是交互式 agent, 没有固定的工作流阶段
 
-默认值与 report_agent 保持一致 (同一个本地代理、同一批模型),
-这样两边跑出来的效果可比。
+环境变量前缀用 ``ANVIL_``。
 """
 
 from __future__ import annotations
@@ -24,8 +24,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # ---------------------------------------------------------------- 默认值
 # 注意: 模型是 DeepSeek 系, 但走的是 OpenAI Chat Completions 协议
 #
-# 端口与 ``report_agent.config`` 保持一致 —— 两个包虽然独立,
-# 但连的是同一个本地代理服务。用环境变量覆盖:
+# 默认连的是本地 LLM 代理。用环境变量覆盖:
 #   ANVIL_OPENAI_API_URL=http://127.0.0.1:3065/v1
 DEFAULT_BASE_URL = "http://127.0.0.1:3065/v1"
 DEFAULT_API_KEY = "sk-a2a-e8343f4fa956f521026e6f65de52b163"
@@ -266,9 +265,8 @@ def _cached_chat_model(
 def create_chat_model(settings: Settings, purpose: str = "chat") -> BaseChatModel:
     """LLM 工厂。
 
-    ``purpose`` 保留是为了和 report_agent 的调用签名一致, anvil 里目前只有
-    ``chat`` 一种用途, 但以后想按用途分模型 (比如写作用更稳的模型) 时
-    不用改调用方。
+    ``purpose`` 保留是为了将来按用途分模型 (比如写作场景换更稳的模型)
+    时不用改所有调用方。anvil 里目前只有 ``chat`` 一种用途。
     """
     if settings.llm_factory is not None:
         return settings.llm_factory(settings, purpose)

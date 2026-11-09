@@ -1,20 +1,21 @@
 # langgraph-demo
 
-三个互相独立的子项目，共享一个虚拟环境。
+`anvil` —— 一个带工具调用、中间件、会话持久化、联网搜索和子代理的编码 agent。
 
 ```
 langgraph-demo/
 ├── anvil/           编码 agent（Python 包）
 │   ├── config/      配置（Settings + settings.json）
-│   ├── context/     system prompt（含 AGENTS.md、skills 占位）
+│   ├── context/     system prompt（含 AGENTS.md、skills）
 │   ├── store/       会话存储（SQLite）
 │   ├── agents/ middleware/ tools/ commands/
+│   ├── compact/     会话压缩
 │   ├── search/      联网搜索（多源降级 + 网页抓取）
+│   ├── subagents/   子代理（定义 / 注册表 / 预算 / 运行器）
 │   ├── api/         业务服务层（无 web 框架依赖）
 │   ├── server/      HTTP/SSE 层（FastAPI 后端）
 │   ├── cli/         命令行入口
-│   └── desktop/     Web 前端（单页 HTML + vendor 库）
-├── report_agent/    研究→报告工作流（独立子项目）
+│   └── desktop/     Web 前端（Vue 3）
 └── tests/           anvil 的测试
 ```
 
@@ -31,12 +32,13 @@ python -m anvil --sessions              # 会话列表
 
 核心设计：
 
-- **两种 agent 形态**：`build`（全工具）/ `plan`（只读 + 可写计划目录）
+- **三种 agent 形态**：`build`（全工具）/ `plan`（只读 + 可写计划目录）/ `btw`（旁路问答，无工具）
 - **三层工具分离**：prompt / API 绑定恒定，权限只在护栏收窄 —— 保证 prompt cache 命中
 - **会话持久化**：`~/.anvil/sessions.db`（SQLite + WAL）
-- **斜杠命令**：`/init`、`/plan`、`/build`、`/sessions` 等
+- **斜杠命令**：`/init`、`/plan`、`/build`、`/compact`、`/btw`、`/sessions` 等
 - **联网能力**：`web_search` 检索（保留来源 URL）/ `fetch_url` 读正文
 - **子代理**：派独立子代理跑专注子任务，拿回结构化报告（`/subagents` 查看）
+- **工作区**：会话绑定到 workspace，工具根目录跟着走
 
 设计文档见 [anvil/docs/](anvil/docs/)，索引在 [anvil/docs/README.md](anvil/docs/README.md)。
 
@@ -87,33 +89,20 @@ python -m anvil --sessions              # 会话列表
 - 工具调用卡片，展开看参数与结果，被护栏拦截的标红
 - build / plan 模式切换
 - `/` 开头的命令补全
+- 侧栏与右侧抽屉都能拖拉调整宽度
 
 接口文档见 [anvil/desktop/docs/](anvil/desktop/docs/)。
-
-## [report_agent](report_agent/) — 研究→报告工作流
-
-输入主题，自动联网调研并生成结构化报告。含 CLI 和自带前端。
-
-```bash
-python -m report_agent.main "中国AI大模型发展现状" --output report.md
-python -m report_agent.main --web    # http://127.0.0.1:8000
-```
-
-详见 [report_agent/README.md](report_agent/README.md)。
 
 ## 安装
 
 ```bash
 python -m venv .venv && .venv/Scripts/activate
-pip install -r requirements.txt                # anvil
-pip install -r report_agent/requirements.txt   # report_agent（可选）
+pip install -r requirements.txt
 ```
 
 ## 测试
 
 ```bash
-pytest tests/ -q                 # anvil + desktop（217）
-pytest report_agent/tests/ -q    # report_agent（50）
+pytest tests/ -q       # anvil（817）
+cd anvil/desktop/web && npx vitest run   # 前端（402）
 ```
-
-两个目录有同名测试文件，必须分开调用 —— 否则 pytest 会因模块名冲突漏收集。

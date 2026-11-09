@@ -6,7 +6,7 @@ the prompt cache prefix.
 
 ## Project layout
 
-Two **independent** subprojects sharing one `.venv/`:
+A single Python package (`anvil/`) plus its test suite, sharing one `.venv/`:
 
 - `anvil/` -- a coding agent (Python package)
   - `config/` -- configuration (Settings + `~/.anvil/settings.json`)
@@ -23,33 +23,25 @@ Two **independent** subprojects sharing one `.venv/`:
     - `anvil/desktop/static/` -- **build output, committed** so clone-and-run works
     - `anvil/desktop/docs/` -- API documentation
   - `docs/` -- design documents and measurements
-- `report_agent/` -- LangGraph research-to-report workflow (Python package with
-  its own tests and dependencies)
 - `tests/` -- pytest tests for anvil
 
-`report_agent/` is a self-contained subproject: all of its code, tests,
-dependencies, and debugging artifacts live inside its own directory and it can
-be relocated as a whole.
+`anvil/` is self-contained by design: it imports nothing from outside its own
+package, so the whole directory can be relocated on its own.
 
 ## Common commands
 
-1. Run anvil tests: `pytest tests/ -q` (809 tests)
-2. Run report tests: `pytest report_agent/tests/ -q` (50 tests)
-3. Run the agent: `python -m anvil "your question"`
-4. Read-only exploration: `python -m anvil --plan "your question"`
-5. Sessions: `--sessions` to list / `--resume <id>` to continue / no argument
+1. Run anvil tests: `pytest tests/ -q` (817 tests)
+2. Run the agent: `python -m anvil "your question"`
+3. Read-only exploration: `python -m anvil --plan "your question"`
+4. Sessions: `--sessions` to list / `--resume <id>` to continue / no argument
    enters interactive mode
-6. Start the web UI: `python -m anvil server` (defaults to 127.0.0.1:8010)
-7. Skills: `/skill` to list / `/skill:<name>` to load (place at
+5. Start the web UI: `python -m anvil server` (defaults to 127.0.0.1:8010)
+6. Skills: `/skill` to list / `/skill:<name>` to load (place at
    `<cwd>/.anvil/skills/<name>/SKILL.md`)
-8. Subagents: `/subagents` to list (place at
+7. Subagents: `/subagents` to list (place at
    `<cwd>/.anvil/subagents/<name>.md`)
-9. Settings: `--settings` to inspect / `--init-settings` to generate a template
+8. Settings: `--settings` to inspect / `--init-settings` to generate a template
    / `--models` to list models
-
-The two test directories contain **files with the same names**, so pytest must
-be invoked on them separately; otherwise the module name collision causes tests
-to be silently skipped during collection.
 
 ## Conventions
 

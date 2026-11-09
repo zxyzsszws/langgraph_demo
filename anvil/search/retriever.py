@@ -327,11 +327,9 @@ def _is_throttled(exc: Exception) -> bool:
     * 「访问异常」「反爬」「antispider」「验证码」这类页面文案
     * ddgs 的 "No results found" (它把限流也归到这里)
 
-    marker 列表比 ``report_agent`` 的那份多两项 —— 「反爬」和
-    「验证码」。前者是神马搜索被拦时的原文 (见 ``report_agent/config.py``
-    的 ``_is_throttled``), 后者是 360 桌面版跳验证码时的提示。
-    少了它们, 被限流的源会进不了冷却表, 每次搜索都要在它身上浪费一次
-    超时。
+    marker 列表特意收了「反爬」和「验证码」两项 —— 前者是神马搜索
+    被拦时的原文, 后者是 360 桌面版跳验证码时的提示。少了它们, 被
+    限流的源会进不了冷却表, 每次搜索都要在它身上浪费一次超时。
     """
     text = str(exc).lower()
     if any(

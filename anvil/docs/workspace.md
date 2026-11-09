@@ -206,7 +206,7 @@ Python 的负切片是"从尾部倒数"，会静默返回完全错误的内容�
 
 ```text
 <cwd>
-D:/edge/projects/project/langgraph-demo/report_agent
+D:/edge/projects/project/langgraph-demo
 </cwd>
 ```
 

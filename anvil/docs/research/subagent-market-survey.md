@@ -1,6 +1,8 @@
 # 主流 coding agent / 多代理框架的 subagent 实现调研
 
-> 说明：本文以**官方一手来源**为主（Claude Code npm 包 `sdk-tools.d.ts` 的工具 schema、LangGraph 1.x `langgraph/types.py` 源码、本项目 `report_agent` 实现）。凡未能由一手材料确认的字段/机制，一律标注「**未确认**」。
+> 说明：本文以**官方一手来源**为主（Claude Code npm 包 `sdk-tools.d.ts` 的工具 schema、LangGraph 1.x `langgraph/types.py` 源码）。凡未能由一手材料确认的字段/机制，一律标注「**未确认**」。
+>
+> 注：文中若干处引用了本项目早期一个 research→report 工作流的实现作为「第一手实例」。那个子项目已从仓库移除，相关引用改为按 LangGraph 官方语义表述，或标注为历史经验。
 > 调研环境限制：本次运行中的 `web_search` 因当前会话模型（`trae-minimax-m3.1-flash-solo`，`openai-completions`）不支持 provider-native search 而不可用（pi-web-search 要求 `deepseek` / `google-generative-ai` / `xai` / `openai-responses` / `anthropic-messages` / `ollama` 等），且模型注册表在会话启动时固化、无法热加载新的 provider。因此**Codex CLI、Cursor、Windsurf、Cline、Roo Code、Continue、AutoGen、CrewAI、Aider、OpenHands、SWE-agent 及云端 agent 的部分机制依赖公开文档记忆，标注为「未确认」**。
 
 ---
@@ -110,7 +112,7 @@ class Command(Generic[N], ToolOutputMixin):
 ```
 docstring 明确 `goto` 可为：「Name of the node to navigate to next / Sequence of node names / `Send` object / Sequence of `Send` objects」。因此 `Command(goto=[Send(...), Send(...)])` 是**节点内部**触发的动态 fan-out——比 `add_conditional_edges` 的 `Send` 更灵活，因为它同时携带 `update`。
 
-**结果聚合**：靠 **state channel 的 reducer**。LangGraph 1.x 的 channel 写入语义由 `Annotated[T, reducer]` 决定；多 worker 同 super-step 写入同一 channel 时由 reducer 归约。本项目 `report_agent/state.py` 是该模式的完整实例：
+**结果聚合**：靠 **state channel 的 reducer**。LangGraph 1.x 的 channel 写入语义由 `Annotated[T, reducer]` 决定；多 worker 同 super-step 写入同一 channel 时由 reducer 归约。fan-out 场景的典型形状是「按 key 合并」：
 
 ```python
 notes:   Annotated[dict[str, str], operator.or_]          # 章节标题 -> 调研笔记
@@ -212,7 +214,7 @@ LangChain 层未提供独立的子代理原语；`with_structured_output(Pydanti
 
 ## 4. 对自研 agent 的建议
 
-结合本项目 `anvil` / `report_agent` 的既有实践，给出可直接落地的设计。
+结合 `anvil` 的既有实践，给出可直接落地的设计。
 
 ### 4.1 子代理契约（照抄 Claude Code `AgentInput`/`AgentOutput` 的成熟形状）
 
@@ -253,11 +255,11 @@ class AgentOutput(BaseModel):
 | `worktree` | `git worktree add` 临时分支 + 结束时捕获 patch / handoff manifest | 并行改代码（**必须**：多个 writer 并行写同一工作树必然冲突） |
 | `remote` | 独立进程 / 容器 / 云端 session | 长任务、危险操作、需沙箱 |
 
-**并行的铁律**：Claude Code 用 `isolation:"worktree"` 而不是默认给每个子代理开 worktree，说明**只有真正写代码的子代理才需要 worktree**。本项目 `report_agent` 的 fan-out（research/write/review/revise）全是「算完回状态、不写文件」，因此**不需要 worktree**，只需状态隔离。
+**并行的铁律**：Claude Code 用 `isolation:"worktree"` 而不是默认给每个子代理开 worktree，说明**只有真正写代码的子代理才需要 worktree**。调研类 fan-out（research/write/review/revise）全是「算完回状态、不写文件」，因此**不需要 worktree**，只需状态隔离。
 
 ### 4.3 上下文隔离：把「worker 输入」与「主图 state」解耦
 
-采纳 LangGraph `Send(node, arg)` 的精髓：**worker 只拿它需要的最小参数**。本项目 `report_agent/state.py` 已做得很好——`ResearchTask`/`WriteTask`/`ReviewTask`/`ReviseTask` 四个独立 TypedDict，各自带 `topic/title/description/...`，**不含**其它章节的草稿与评审意见。建议把这条规则固化成自研框架的**强制约束**：子代理调用必须显式声明 input schema，框架据此裁剪 state，而非把整个 state 塞进去。
+采纳 LangGraph `Send(node, arg)` 的精髓：**worker 只拿它需要的最小参数**。正确做法是每种 worker 有独立的 TypedDict（`ResearchTask`/`WriteTask`/`ReviewTask`/`ReviseTask`），各自只带 `topic/title/description/...`，**不含**其它章节的草稿与评审意见。建议把这条规则固化成自研框架的**强制约束**：子代理调用必须显式声明 input schema，框架据此裁剪 state，而非把整个 state 塞进去。
 
 同时保留 `subagent_type:"fork"` 这类**显式共享**档位（Claude Code 的 fork / pi 的 `context: "forked"`），用于「需要父会话完整历史的连续推理」——但要**显式选择**，绝不默认。
 
@@ -283,7 +285,7 @@ budget = Budget(
 规则：
 - **soft 到达 → 提醒；hard 到达 → 拒绝后续子代理启动**（不强杀在跑的），返回 `status="partial"` + `reason="budget_exhausted"`，让父代理带着已有产物继续决策。
 - **超时用协作式取消**（LangGraph 文档明确：依赖 asyncio 取消，同步阻塞代码不会及时触发）——所以**子代理内禁止长阻塞同步调用**，或强制走线程池。
-- **重试只对可重试错误**：`RetryPolicy(max_attempts=3)` 语义；429/配额错误**不重试**（本项目 `report_agent` 已如此实现：额度用尽早点失败走降级）。
+- **重试只对可重试错误**：`RetryPolicy(max_attempts=3)` 语义；429/配额错误**不重试**（额度用尽应当早点失败走降级，而不是卡在重试里）。
 
 ### 4.6 编排原语：三条层级，够用即可
 
@@ -323,7 +325,7 @@ budget = Budget(
 
 | 等级 | 含义 | 本文覆盖 |
 |---|---|---|
-| **直接证据** | 官方一手源码/类型定义中明确写出的字段与注释 | Claude Code 全部机制；LangGraph `Send`/`Command`/`RetryPolicy`/`TimeoutPolicy`/`CachePolicy`/`TracePolicy`/`Durability`/`Checkpointer`；本项目 `report_agent` 的 `Send`+`operator.or_` 聚合实践 |
+| **直接证据** | 官方一手源码/类型定义中明确写出的字段与注释 | Claude Code 全部机制；LangGraph `Send`/`Command`/`RetryPolicy`/`TimeoutPolicy`/`CachePolicy`/`TracePolicy`/`Durability`/`Checkpointer` |
 | **来源解释** | 基于一手材料的推断性归类 | 3.5 四个维度的谱系划分 |
 | **研究者推断** | 无一手材料支撑的定性判断 | Cursor/Windsurf/Cline/Roo/Continue、AutoGen/CrewAI、Aider/OpenHands/SWE-agent、云端 agent 的定位判断 |
 | **未确认** | 本次无法取得一手材料 | Codex CLI 全部字段；上述所有「未确认」条目 |
