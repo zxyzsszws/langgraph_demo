@@ -1,0 +1,50 @@
+# 前端构建产物与依赖
+
+# Vue 前端的依赖 —— 由 package.json 重建，不进仓库
+anvil/desktop/web/node_modules/
+
+# 前端测试覆盖率
+anvil/desktop/web/coverage/
+
+# 注意：anvil/desktop/static/ 是**构建产物，要提交**。
+# 这样 clone 下来不装 node 也能直接 `python -m anvil server`。
+
+# ---------------------------------------------------------------- Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+
+# ---------------------------------------------------------------- 本地数据
+# 会话数据库与用户配置在 ~/.anvil，不在仓库里；这里是防止有人
+# 把 ANVIL_HOME 指到项目内之后误提交。
+.anvil/*.db
+.anvil/*.db-wal
+.anvil/*.db-shm
+*.db
+*.db-wal
+*.db-shm
+
+# 项目级技能是**内容**，要提交；只忽略它的缓存
+.anvil/skills/**/__pycache__/
+
+# ---------------------------------------------------------------- 临时脚本
+# 改代码时用过的一次性补丁/探测脚本（习惯上以 _ 开头），跑完即删。
+# 留在仓库里只会让人以为是项目的一部分。
+_*.py
+_*.mjs
+_*.png
+_*.txt
+
+# ---------------------------------------------------------------- 编辑器/系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp

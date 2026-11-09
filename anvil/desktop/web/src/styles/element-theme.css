@@ -1,0 +1,275 @@
+/**
+ * Element Plus 深色主题桥接。
+ *
+ * 为什么需要这一层
+ * ================
+ *
+ * Element Plus 自带一套浅色变量（`--el-bg-color: #fff` 等）。项目已经是
+ * 深色（`--bg: #0f1115`），直接引入会有两个问题：
+ *
+ * 1. **配色打架** —— 按钮是浅色背景、面板是深色，看起来像两套 UI 拼起来的
+ * 2. **维护两份真值** —— 改主题要去 el-* 变量和自定义变量各改一遍，
+ *    迟早会不一致
+ *
+ * 所以这里做**单向映射**：Element 的变量指向项目自己的变量，
+ * `main.css` 的 `:root` 仍然是唯一真值。改颜色只改那一处。
+ *
+ * 为什么不用 `element-plus/theme-chalk/dark/css-vars.css`
+ * ======================================================
+ *
+ * 那个文件只是把 el-* 变量改成 Element 自带的深色取值（#141414 一族），
+ * 和项目的 #0f1115 不匹配。用它等于引入第二套灰色，还得再覆盖一遍。
+ * 不如直接从项目变量生成。
+ *
+ * 引用顺序
+ * ========
+ *
+ * 必须在 `element-plus/dist/index.css` **之后**加载，否则被它覆盖。
+ */
+
+/* ---------------------------------------------------------------- 基础
+ *
+ * 尺寸与字体：让 `el-*` 组件和自定义组件看起来是同一个界面，
+ * 而不是"某些地方高一点、字大一点"。
+ * ------------------------------------------------------------------ */
+:root {
+  --el-font-family: -apple-system, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --el-font-size-base: 14px;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-transition-duration: 0.15s;
+}
+
+/* ---------------------------------------------------------------- 主题色
+ *
+ * `primary` 映射到 `--accent`（#5b9cf8）。Element 的按钮、选中态、
+ * 焦点框全由它派生，所以只要这一个对齐，风格就统一了。
+ *
+ * 深浅变体按 Element 的算法给：light-3/5/7/8/9 是往背景色方向混，
+ * dark-2 是往黑方向混。手写这几个值虽然笨，但比运行时算色更可控，
+ * 也避免引入额外的 color 混色依赖。
+ * ------------------------------------------------------------------ */
+/*
+ * 派生色用 color-mix 现算，而不是手写固定值。
+ *
+ * 原来是六个硬编码的蓝色（#7db4fa / #9ac6fb / ...），只对 #5b9cf8 成立。
+ * 换主题时它们不会跟着变 —— 结果是换了主题之后主体是新的品牌色，但按钮
+ * hover、选中态、焦点框还是原来的蓝，看起来像没换干净。
+ *
+ * color-mix 在样式计算阶段求值，主题变量一变它自动重算。Element 的算法是
+ * light-N = 往背景色方向混 N×10%，dark-N = 往黑色方向混 N×10%。
+ */
+html.dark,
+html {
+  /* 品牌色 —— 全部由 --accent 派生 */
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: color-mix(in srgb, var(--accent) 70%, var(--bg));
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 50%, var(--bg));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 20%, var(--bg));
+  --el-color-primary-light-9: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --el-color-primary-dark-2: color-mix(in srgb, var(--accent) 80%, #000);
+
+  /* 语义色 —— 同理，浅底往 --bg 混 */
+  --el-color-success: var(--ok);
+  --el-color-success-light-9: color-mix(in srgb, var(--ok) 15%, var(--bg));
+  --el-color-warning: var(--warn);
+  --el-color-warning-light-9: color-mix(in srgb, var(--warn) 15%, var(--bg));
+  --el-color-danger: var(--err);
+  --el-color-danger-light-9: color-mix(in srgb, var(--err) 15%, var(--bg));
+  --el-color-error: var(--err);
+  --el-color-error-light-9: color-mix(in srgb, var(--err) 15%, var(--bg));
+  --el-color-info: var(--muted);
+  --el-color-info-light-9: color-mix(in srgb, var(--muted) 15%, var(--bg));
+
+  /* 背景与面板 */
+  --el-bg-color: var(--panel);
+  --el-bg-color-page: var(--bg);
+  --el-bg-color-overlay: var(--panel-2);
+
+  /* 文字 */
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: var(--text);
+  --el-text-color-secondary: var(--muted);
+  --el-text-color-placeholder: var(--dim);
+  --el-text-color-disabled: var(--dim);
+
+  /* 描边 */
+  --el-border-color: var(--border);
+  --el-border-color-light: var(--border);
+  --el-border-color-lighter: var(--border);
+  --el-border-color-extra-light: var(--border);
+  --el-border-color-dark: var(--border);
+  --el-border-color-darker: var(--border);
+
+  /* 填充（el-input 的底、hover 态等） */
+  --el-fill-color: var(--panel-2);
+  --el-fill-color-light: var(--panel-2);
+  --el-fill-color-lighter: var(--panel-2);
+  --el-fill-color-blank: var(--panel);
+  --el-fill-color-dark: var(--panel-3);
+  --el-fill-color-darker: var(--panel-3);
+
+  /* 遮罩层：抽屉/对话框后面压暗 */
+  --el-mask-color: color-mix(in srgb, var(--bg) 55%, transparent);
+  --el-overlay-color-lighter: color-mix(in srgb, var(--bg) 55%, transparent);
+
+  /* 阴影：深色主题里阴影要重，浅色主题里要淡，否则像脏污 */
+  --el-box-shadow: 0 8px 24px var(--shadow-lg);
+  --el-box-shadow-light: 0 2px 12px var(--shadow-sm);
+  --el-box-shadow-lighter: 0 2px 8px var(--shadow-sm);
+  --el-box-shadow-dark: 0 12px 32px var(--shadow-lg);
+
+  /* 禁用态 */
+  --el-disabled-bg-color: var(--panel-2);
+  --el-disabled-text-color: var(--dim);
+  --el-disabled-border-color: var(--border);
+}
+
+/* ---------------------------------------------------------------- 细节修正
+ *
+ * 有几个地方 Element 的默认值放到深色面板上不合适，单独压一下。
+ * 只改"明显不合用"的，不做成套的视觉改造 —— 那样维护成本又回去了。
+ * ------------------------------------------------------------------ */
+
+/* 滚动条与项目其余部分保持一致 */
+html .el-scrollbar__thumb {
+  background-color: var(--scroll-thumb);
+}
+html .el-scrollbar__thumb:hover {
+  background-color: var(--scroll-thumb-hover);
+}
+
+/* 描边按钮在深色底上要能看出边框 */
+html .el-button--default {
+  background: var(--panel-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+html .el-button--default:hover {
+  background: var(--panel-3);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 卡片/弹层不要额外加浅色描边 */
+html .el-popper.is-light {
+  background: var(--panel-2);
+  border-color: var(--border);
+}
+html .el-popper.is-light .el-popper__arrow::before {
+  background: var(--panel-2);
+  border-color: var(--border);
+}
+
+/* 树/列表的选中态用品牌色淡底，而不是 Element 默认的蓝白 */
+html .el-tree-node.is-current > .el-tree-node__content {
+  background-color: var(--el-color-primary-light-9);
+}
+
+/* ---------------------------------------------------------------- 结构边框
+ *
+ * Element 的组件几乎每个都自带 border，它是按"独立控件"设计的：
+ * 一个 el-collapse 自带上下边框，一个 el-input 自带四周边框。
+ *
+ * 但我们的界面是**嵌套**的：侧栏 -> 工作区列表 -> 折叠项 -> 会话列表
+ * -> 会话条目。照搬下来就是一个会话条目外面套 7 层边框，视觉上糊成
+ * 一团，而且真正想表达的结构（哪些是一个工作区的会话）反而看不出来。
+ *
+ * 规则：**每个视觉区块只留一层分隔线**。分隔线由结构本身决定 ——
+ * #ws-section 的下边框、.ws-sessions 的左侧树线。Element 组件负责
+ * 排版和交互，不负责画边框。
+ *
+ * 判断标准很具体：如果一个 border 的外侧还有另一层 border，且两者
+ * 间距小于 8px，它就是多余的。
+ * ------------------------------------------------------------------ */
+
+/* 折叠面板：外壳不画框。它包的是整个左侧列表，而列表两侧本来就有
+ * 侧栏边和会话树线，再叠加就等于给同一块区域画三道框。 */
+html .el-collapse,
+html .el-collapse-item__header,
+html .el-collapse-item__wrap {
+  border: 0;
+}
+
+/* 折叠项之间用留白分隔，不用下划线 —— 下划线和展开区的背景色块
+ * 挨在一起，看起来像两条平行线。 */
+html .el-collapse-item__header {
+  height: auto;
+  line-height: inherit;
+  padding: 0;
+}
+html .el-collapse-item__wrap {
+  background: transparent;
+}
+
+/* 输入框：描边由 .el-input__wrapper 的 box-shadow 负责（下面那条
+ * 规则）。内层 input 再画一圈就是双线，而且两者颜色略深浅不同，
+ * 看起来像"框没对齐"。
+ *
+ * 多行输入（textarea）的结构不一样：没有 wrapper，描边就画在
+ * .el-textarea__inner 自己身上。但有些地方（如 .btw-input）会把
+ * .el-textarea 当容器再加一道 border，于是又是双线。统一成：
+ * 外壳不画框，描边只在最内层的可编辑元素上。 */
+html .el-input__inner {
+  border: 0;
+  background: transparent;
+}
+
+/* 输入框的底色比面板略深，跟现有的 #input 一致。描边用 inset 阴影
+ * 而不是 border —— 这样焦点态只换颜色，不会因为边框宽度变化而抖动。 */
+html .el-input__wrapper {
+  background-color: var(--panel-2);
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+html .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+/* 多行输入的容器同样不画框 */
+html .el-textarea {
+  border: 0;
+}
+html .el-textarea__inner {
+  border: 0;
+  background-color: var(--panel-2);
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+html .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+/* 标签：用背景色区分层级，不用边框。边框在小尺寸下（10px 字）会
+ * 把颜色压成灰，反而看不出是什么类型。 */
+html .el-tag {
+  border: 0;
+}
+
+/* 按钮：只有描边样式才需要边框，文字/朴素按钮不要。 */
+html .el-button.is-text,
+html .el-button--text {
+  border: 0;
+}
+
+/* 实色按钮自带 1px 边框，颜色和背景一样 —— 纯属多余，而且在
+ * border-radius 处会溢出一圈。去掉。 */
+html .el-button--primary,
+html .el-button--success,
+html .el-button--warning,
+html .el-button--danger {
+  border: 0;
+}
+
+/* 下拉/选择框：Element 的 .el-select 外壳自带 border，内层的
+ * .el-select__wrapper 又用 box-shadow 画了一道 inset 描边。同色同宽，
+ * 叠在一起就是双线。只留 wrapper 那道 —— 它才是跟随焦点变色的一层。 */
+html .el-select .el-select__wrapper {
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+html .el-select .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+html .el-select {
+  border: 0;
+}

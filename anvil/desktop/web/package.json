@@ -1,0 +1,31 @@
+{
+  "name": "anvil-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "anvil web UI (Vue 3 + vue-cli)",
+  "scripts": {
+    "serve": "vue-cli-service serve --port 8081",
+    "build": "vue-cli-service build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dompurify": "^3.2.4",
+    "element-plus": "^2.14.7",
+    "marked": "^15.0.12",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.4",
+    "@vue/cli-service": "^5.0.8",
+    "@vue/test-utils": "^2.5.1",
+    "jsdom": "^25.0.1",
+    "unplugin-auto-import": "^21.1.0",
+    "unplugin-vue-components": "^32.1.0",
+    "vitest": "^3.2.7"
+  },
+  "browserslist": [
+    "> 0.5%",
+    "last 2 versions",
+    "not dead"
+  ]
+}
